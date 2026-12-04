@@ -106,7 +106,7 @@ Use Vercel **Settings → Environment Variables**, scope each value only to the 
 
 ### Payments are not ready for Live credentials
 
-Production checkout and webhook settlement are disabled by source policy, and the shared code has no SePay Live checkout/settlement implementation. Production recovery code is not proof of end-to-end fulfillment: publication mutations are disabled in Production. Do not add `PAYMENT_MODE` or `SEPAY_*` values to Vercel Production. Production configuration and deployment are **NOT VERIFIED**. A future Live integration requires a separate design, code review, provider verification, operational/reconciliation plan, and explicit go-live approval.
+Production real-money checkout and webhook settlement are disabled by source policy, and the shared code has no SePay Live checkout/settlement implementation. A separate Production test-only mode is restricted to allowlisted immutable synthetic orders and requires dedicated `PRODUCTION_TEST_*` settings; configuration is **NOT VERIFIED**. Do not add Live credentials or generic `PAYMENT_MODE` / `SEPAY_*` values to Vercel Production. Production recovery code is not proof of end-to-end fulfillment: publication mutations have separate gates. A future Live integration requires a separate design, code review, provider verification, operational/reconciliation plan, and explicit go-live approval.
 
 ## Owner action checklist
 
@@ -115,6 +115,6 @@ Production checkout and webhook settlement are disabled by source policy, and th
 - [ ] Obtain review/approval before any remote migration; verify Preview migrations with the guarded preflight first.
 - [ ] Before enabling Preview, create isolated Preview Cloudinary, Resend, and SePay Test-mode resources and set every mandatory Preview variable in the table above.
 - [ ] Verify Preview account/resource separation with the owners and reviewers; local synthetic tests are not provider verification.
-- [ ] Keep Production checkout and SePay Live disabled until a separate Live implementation, security review, operations/refunds, and settlement reconciliation are approved.
+- [ ] Keep Production real-money checkout and SePay Live disabled until a separate Live implementation, security review, operations/refunds, and settlement reconciliation are approved. Keep the synthetic test-only gate disabled outside an explicitly approved test window.
 - [ ] After a separately approved release, configure the Cron secret and confirm the first scheduled invocation.
 - [ ] Do not send secret values through chat, commit them, print them, or copy Production values into Preview/local.

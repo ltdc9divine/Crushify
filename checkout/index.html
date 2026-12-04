@@ -59,7 +59,7 @@
             <input id="terms-confirm" type="checkbox">
             <span>Tôi đã kiểm tra nội dung và thời hạn hosting đã chọn.</span>
           </label>
-          <p class="policy-note">Chỉ thanh toán khi màn hình đơn hàng hiển thị thông tin nhận tiền. Thanh toán Production hiện chưa được bật.</p>
+          <p class="policy-note">Thanh toán tiền thật và đơn hàng khách hàng chưa được mở. Đơn TEST chỉ được xác nhận bằng webhook SePay TEST đã xác minh; không chuyển khoản thật.</p>
           <button id="submit-order" class="submit-order" type="submit" disabled>Tạo đơn hàng</button>
           <p class="new-intent-note">
             Nếu lần gửi trước chưa được xác nhận, hãy giữ nguyên lựa chọn để thử lại. Chỉ bắt đầu đơn riêng nếu bạn thực sự muốn có thêm đơn; đơn trước không bị hủy.
@@ -82,6 +82,20 @@
         </p>
         <button id="new-order" class="secondary-action" type="button" hidden>Tạo đơn riêng cho thiết kế này</button>
         <a id="publication-link" class="publication-link" hidden></a>
+        <section id="test-payment-guide" class="test-payment-guide" hidden aria-labelledby="test-payment-title">
+          <h2 id="test-payment-title">Xác nhận đơn kiểm thử bằng SePay TEST</h2>
+          <p>Chỉ người vận hành được ủy quyền mới thực hiện mô phỏng. Không quét mã QR, không chuyển khoản và không dùng tài khoản ngân hàng thật.</p>
+          <ol>
+            <li>Mở SePay Dashboard và chọn Test mode.</li>
+            <li>Dùng công cụ mô phỏng để tạo một giao dịch đến tài khoản Test đã cấu hình cho Crushify.</li>
+            <li>Nhập chính xác số tiền và mã tham chiếu bên dưới làm nội dung giao dịch.</li>
+            <li>Chờ webhook đã ký được máy chủ xác minh; đơn chỉ đổi trạng thái sau khi xác minh thành công.</li>
+          </ol>
+          <dl class="order-details">
+            <div><dt>Số tiền mô phỏng</dt><dd id="test-payment-amount">—</dd></div>
+            <div><dt>Mã tham chiếu thanh toán</dt><dd id="test-payment-reference">—</dd></div>
+          </dl>
+        </section>
         <div id="qr-panel" class="qr-panel" hidden>
           <p id="payment-method" class="payment-method"></p>
           <figure id="payment-qr-container" hidden>
@@ -109,11 +123,9 @@
           </dl>
           <p id="copy-feedback" class="copy-feedback" role="status" aria-live="polite"></p>
         </div>
-        <p id="mock-note" class="mock-note" hidden>
-          Chế độ mock không tạo mã QR hoặc giao dịch ngân hàng. Webhook kiểm thử được xác minh phía máy chủ.
-        </p>
+        <p id="mock-note" class="mock-note" hidden></p>
       </section>
-      <p class="footer-note">Chưa có thanh toán hoặc xuất bản Production. <a href="/">Quay lại trang chủ</a> · <a href="/account/websites/">Xem thiết kế và đơn hàng của bạn</a> · <a href="mailto:hello@crushify.love">Liên hệ hỗ trợ</a>.</p>
+      <p class="footer-note">Đơn kiểm thử không chấp nhận tiền thật và không mở bán công khai. <a href="/">Quay lại trang chủ</a> · <a href="/account/websites/">Xem thiết kế và đơn hàng của bạn</a> · <a href="mailto:hello@crushify.love">Liên hệ hỗ trợ</a>.</p>
     </section>
   </main>
 </body>

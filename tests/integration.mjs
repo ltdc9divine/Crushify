@@ -991,8 +991,9 @@ try {
     },
     inspectWebhookEvent(transactionId) {
       const rows = queryLocalD1(
-        `SELECT outcome, review_reason, processing_attempts, provider_transaction_id,
-                order_reference, expected_amount_minor, actual_amount_minor
+        `SELECT event_id, outcome, review_reason, payload_hash, raw_payload, processed_at,
+                processing_attempts, provider_transaction_id, order_reference,
+                expected_amount_minor, actual_amount_minor
            FROM payment_webhook_events WHERE provider = 'SEPAY' AND event_id = '${transactionId}'`,
       );
       assert.equal(rows.length, 1);

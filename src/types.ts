@@ -9,6 +9,7 @@ export interface Env {
   IMAGE_NORMALIZER?: ImageNormalizer;
   MEDIA?: R2Bucket;
   DATABASE_PROVIDER?: "d1" | "turso";
+  ORDER_CREATION_DATABASE_CONFIGURED?: boolean;
   STORAGE_PROVIDER?: "r2" | "cloudinary";
   CLOUDINARY_CLOUD_NAME?: string;
   CLOUDINARY_API_KEY?: string;
@@ -27,6 +28,8 @@ export interface Env {
   PREVIEW_CUSTOMER_FLOW_ENABLED?: string;
   PREVIEW_ASSET_UPLOADS_ENABLED?: string;
   PREVIEW_AUTH_ALLOWED_EMAILS?: string;
+  PRODUCTION_TEST_MODE_ENABLED?: string;
+  PRODUCTION_TEST_ALLOWED_EMAILS?: string;
   PREVIEW_TEST_EMAIL_SINK?: (message: import("./auth.ts").EmailMessage) => Promise<void>;
   PREVIEW_EMAIL_SINK?: "discard";
   LOCAL_TEST_EMAIL_SINK?: (message: import("./auth.ts").EmailMessage) => Promise<void>;

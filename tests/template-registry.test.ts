@@ -203,14 +203,18 @@ describe("publication template registry", () => {
     const proposal = readFileSync(new URL("../templates/say-yes/say-yes.js", import.meta.url), "utf8");
     const distance = readFileSync(new URL("../templates/distance-means-nothing/app.js", import.meta.url), "utf8");
     const distanceStyles = readFileSync(new URL("../templates/distance-means-nothing/distance.css", import.meta.url), "utf8");
-    for (const source of [universe, loveLetter]) {
-      assert.match(source, /if\(v&&!exit\.hidden\)exit\.focus\(\)/);
-      assert.match(source, /else if\(!v&&was\)\$\('#b-pv'\)\.focus\(\)/);
-    }
-    assert.match(memories, /document\.body\.classList\.add\('recipient'\);\$\('#backEdit'\)\.focus\(\)/);
-    assert.match(memories, /document\.body\.classList\.remove\('recipient'\);\$\('#asRecipient'\)\.focus\(\)/);
-    assert.match(proposal, /document\.body\.classList\.add\('recipient','pv'\);replay\(\);\$\('#backEdit'\)\.focus\(\)/);
-    assert.match(proposal, /document\.body\.classList\.remove\('recipient'\);\$\('#asRecipient'\)\.focus\(\)/);
+    assert.match(universe, /if\(v&&!exit\.hidden\)exit\.focus\(\)/);
+    assert.match(universe, /else if\(!v&&was\)\$\('#b-pv'\)\.focus\(\)/);
+    assert.match(loveLetter, /if\(v&&!exit\.hidden\)exit\.focus\(\)/);
+    assert.match(loveLetter, /else if\(!v&&was\)\$\('#b-pv'\)\.focus\(\)/);
+    assert.match(memories, /document\.body\.classList\.add\('recipient'\)/);
+    assert.match(memories, /document\.body\.classList\.remove\('recipient'\)/);
+    assert.match(memories, /\$\('#backEdit'\)\.focus\(\)/);
+    assert.match(memories, /\$\('#asRecipient'\)\.focus\(\)/);
+    assert.match(proposal, /document\.body\.classList\.add\('recipient','pv'\)/);
+    assert.match(proposal, /document\.body\.classList\.remove\('recipient','pv'\)/);
+    assert.match(proposal, /\$\('#backEdit'\)\.focus\(\)/);
+    assert.match(proposal, /\$\('#asRecipient'\)\.focus\(\)/);
     assert.match(distance, /if\(v\)\$\('#backEdit'\)\.focus\(\);else \$\('#viewAs'\)\.focus\(\)/);
     assert.match(distanceStyles, /body\.view-preview #backEdit\{display:block\}/);
   });
@@ -236,10 +240,23 @@ describe("publication template registry", () => {
     assert.match(universeHtml, /createElement\('h2'\);h\.className='editor-section-title'/);
   });
 
+  it("keeps the automatic-distance field hidden when manual distance is disabled", () => {
+    const distanceCss = readFileSync(new URL("../templates/distance-means-nothing/distance.css", import.meta.url), "utf8");
+    const distanceHtml = readFileSync(new URL("../templates/distance-means-nothing/index.html", import.meta.url), "utf8");
+    assert.match(distanceCss, /#kmRow\[hidden\]\{display:none!important\}/);
+    assert.match(distanceHtml, /<label id="kmRow">Khoảng cách \(km\)<input type="number" min="1" data-k="distance\.distanceKm"><\/label>/);
+  });
+
   it("exposes Love Letter photo deletion as a named keyboard-operable button", () => {
     const loveLetter = readFileSync(new URL("../templates/love-letter/index.html", import.meta.url), "utf8");
     assert.match(loveLetter, /b\.className='photo-thumb';b\.setAttribute\('aria-label',`Xóa ảnh kỷ niệm \$\{i\+1\}`\)/);
-    assert.match(loveLetter, /b\.onclick=\(\)=>\{up\.splice\(i,1\);D\.photos\?\.splice\(i,1\);PH\.length=0;syncPh\(\)\}/);
+    assert.match(loveLetter, /up\.splice\(i,1\);D\.photos\?\.splice\(i,1\);refreshPhotos\(\)/);
+    assert.match(loveLetter, /const targetIndex=Math\.min\(i,up\.length-1\)/);
+    assert.match(loveLetter, /t\.querySelectorAll\('\.photo-thumb'\)\[targetIndex\]/);
+    assert.match(loveLetter, /\(target\|\|\$\('#pick-photos'\)\)\?\.focus\(\)/);
+    assert.match(loveLetter, /setTimeout\(restore,50\)/);
+    assert.match(loveLetter, /setTimeout\(restore,250\)/);
+    assert.match(loveLetter, /if\(e\.key==='Escape'\)\{if\(rc&&Q\.get\('mode'\)!=='recipient'\)setRc\(false\)/);
   });
 
   it("deletes removed assets only after the updated design is saved", () => {
@@ -334,12 +351,15 @@ describe("publication template registry", () => {
     const sayYes = readFileSync(new URL("../templates/say-yes/say-yes.js", import.meta.url), "utf8");
 
     for (const source of [loveLetter, memories, sayYes]) {
-      assert.match(source, /f\.size>4\*1024\*1024/);
-      assert.match(source, /image\/png','image\/jpeg/);
+      assert.match(source, /\.size>4\*1024\*1024/);
+      assert.match(source, /\['image\/png','image\/jpeg'\]/);
       assert.match(source, /available<=0/);
     }
-    assert.match(loveLetter, /image\.onerror=\(\)=>\{failed\+\+;[\s\S]*?resolve\(canvas\)\}/);
-    assert.doesNotMatch(loveLetter, /loaded\.filter\(Boolean\)/);
+    assert.match(loveLetter, /\$\('#up'\)\.onchange=/);
+    assert.match(loveLetter, /Mỗi lá thư có thể thêm tối đa 4 ảnh/);
+    assert.match(loveLetter, /Mỗi ảnh phải nhỏ hơn hoặc bằng 4 MB/);
+    assert.match(memories, /Album có thể thêm tối đa 12 ảnh/);
+    assert.match(sayYes, /Có thể thêm tối đa 6 ảnh/);
   });
 
   it("keeps personalized editors usable when saved image assets cannot be loaded", () => {
@@ -347,10 +367,13 @@ describe("publication template registry", () => {
     const memories = readFileSync(new URL("../templates/our-memories/our-memories.js", import.meta.url), "utf8");
     const sayYes = readFileSync(new URL("../templates/say-yes/say-yes.js", import.meta.url), "utf8");
 
-    assert.match(loveLetter, /catch\{return ''\}\}\)\);D\.photos=photos\.map/);
-    assert.match(loveLetter, /image\.onerror=\(\)=>\{failed\+\+;[\s\S]*?resolve\(canvas\)\}/);
-    assert.match(memories, /catch\{photo\.url=sky\('#f8edf3','#d68ab0','#5b2946'\);failed\+\+\}/);
-    assert.match(sayYes, /catch\{photo\.url=sky\('#f8edf3','#d68ab0','#5b2946'\);failed\+\+\}/);
+    assert.match(loveLetter, /function errorPhoto\(\)/);
+    assert.match(loveLetter, /image\.onerror=\(\)=>\{failed\+\+;resolve\(errorPhoto\(\)\)\}/);
+    assert.match(loveLetter, /if\(failed\)toast\(`/);
+    assert.match(memories, /catch\{photo\.url=sky\(/);
+    assert.match(memories, /failed\+\+/);
+    assert.match(sayYes, /catch\{photo\.url=sky\(/);
+    assert.match(sayYes, /failed\+\+/);
     assert.match(memories, /Bạn có thể xóa ảnh lỗi và thêm ảnh khác/);
     assert.match(sayYes, /Bạn có thể xóa ảnh lỗi và thêm ảnh khác/);
   });

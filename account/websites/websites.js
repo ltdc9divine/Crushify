@@ -116,6 +116,9 @@
     card.dataset.designId = row.design_id;
     card.dataset.publicationId = row.publication_id || "";
     addText(card, "h2", row.template_title);
+    if (row.test_mode === true) {
+      addText(card, "p", "ĐƠN KIỂM THỬ SEPAY — KHÔNG PHẢI GIAO DỊCH THẬT", "test-mode-badge");
+    }
     const details = document.createElement("div");
     details.className = "meta";
     const detail = (label, value) => {

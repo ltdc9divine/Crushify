@@ -8,7 +8,7 @@
 
 Crushify has a substantial product implementation: five interactive templates; server-validated design schemas; customer magic-link authentication; owner-scoped drafts, previews, uploads and orders; a VND catalog; SePay webhook verification and durable settlement evidence; and retryable publication/hosting lifecycle code. These are **source capabilities**, not proof of a currently deployed customer service.
 
-The launch path is deliberately closed in Production. `resolvePaymentEnvironmentPolicy()` disables order creation and SePay webhook settlement in Production, and `publicationMutationsEnabled()` disables publication mutations there. Production automated fulfillment therefore cannot complete an end-to-end order-to-delivery flow. SePay Live, a real Production settlement, and deployment configuration were not verified.
+The launch path is deliberately closed in Production. `resolvePaymentEnvironmentPolicy()` disables order creation, SePay webhook settlement, and fulfillment recovery in Production, and `publicationMutationsEnabled()` disables publication mutations there. Production automated fulfillment therefore cannot complete an end-to-end order-to-delivery flow. SePay Live, a real Production settlement, and deployment configuration were not verified.
 
 **Highest-priority gaps:** Production payment/publication are disabled; no approved terms/privacy/refund pages exist; payment refund/reconciliation and customer support procedures are incomplete; media metadata is not sanitized at the server boundary; and provider setup, backups/restores, routing and scheduled jobs have not been verified in the target deployment.
 
@@ -59,7 +59,7 @@ Legacy/alternate execution path: Cloudflare Worker + D1/R2 config (wrangler*.jso
 | `src/` | Shared API/domain, payment, storage, platform and database code; generally separated by responsibility. |
 | `templates/` | Five independently rendered experiences. Some pages keep substantial CSS/JS inline; others split assets into modules. Preserve each template's isolation. |
 | `shared/` | Cross-template customer-editor and publication-bootstrap code; used by all five. |
-| `migrations/` | Ordered schema history 0001–0023, including payment evidence, fulfillment, storage, uploads and custom-design changes. |
+| `migrations/` | Ordered schema history 0001–0025, including payment evidence, fulfillment, storage, uploads, custom-design changes and test-order isolation. |
 | `tests/` | Unit and local integration coverage. Some tests use in-memory libSQL; other fixtures use local Wrangler. The full suite was not run. |
 | `scripts/` | Local migration, staging diagnostics, smoke and maintenance utilities. Review each script's side effects before execution; staging scripts were not run. |
 | `docs/` | 19 general documents and 56 QA/remediation reports. The history is useful, but older snapshots and overlapping status documents can conflict with current source. |
@@ -127,7 +127,7 @@ The design-to-draft-to-preview path is implemented in source. The payment-to-pub
 
 ### Implemented in source
 
-- Environment policy explicitly sets Production `mode: null`, `orderCreationEnabled: false`, `sepayWebhookEnabled: false`; Production fulfillment is enabled only for recovery of eligible existing jobs: [src/payments/policy.ts](../src/payments/policy.ts#L22).
+- Environment policy explicitly sets Production `mode: null`, `orderCreationEnabled: false`, `sepayWebhookEnabled: false`, and `fulfillmentEnabled: false`: [src/payments/policy.ts](../src/payments/policy.ts#L22).
 - SePay Test-mode QR/instructions and references are generated from configured account settings. The webhook parser authenticates the exact raw body with HMAC-SHA256 and timestamp freshness, rejects stale/future events, and compares signatures in constant time: [src/payments/sepay.ts](../src/payments/sepay.ts#L35).
 - Webhook checks include incoming transfer, configured receiving account, exact payment reference, VND, exact amount, pending/unexpired order, duplicate event and provider transaction uniqueness: [src/payments.ts](../src/payments.ts#L935), [src/payments.ts](../src/payments.ts#L1298).
 - Verified settlement evidence, payment/order state changes, webhook result and fulfillment job insertion are performed through a durable database batch; conflicting or unmatched events enter manual review: [src/payments.ts](../src/payments.ts#L1010), [migrations/0015_payment_settlement_evidence.sql](../migrations/0015_payment_settlement_evidence.sql#L1).
@@ -172,7 +172,7 @@ The order/payment table constraints and later migrations expand this state model
 ### Database
 
 - The schema has customer, design/revision, asset, order/item, payment, webhook, settlement evidence, publication, storage entitlement, fulfillment job, audit and custom-design entities: [migrations/0001_initial_schema.sql](../migrations/0001_initial_schema.sql#L8).
-- Migration history is numbered 0001–0023; the migration runner enforces consecutive versions, checks applied checksums, uses write transactions and performs a foreign-key check: [docs/MIGRATION_MANIFEST.md](MIGRATION_MANIFEST.md#L1), [src/database/migrations.ts](../src/database/migrations.ts#L30).
+- The repository migration history is numbered 0001–0025; the migration runner enforces consecutive versions, checks applied checksums, uses write transactions and performs a foreign-key check: [docs/MIGRATION_MANIFEST.md](MIGRATION_MANIFEST.md#L1), [src/database/migrations.ts](../src/database/migrations.ts#L30). The source manifest does not establish the current Production ledger; use current owner-confirmed operational evidence.
 - Production/Preview credential-name separation and host checks are implemented in source; actual environment values and remote schema compatibility were not inspected or tested.
 - **Backup/restore:** no restore rehearsal or operational backup/recovery evidence was verified. Define backup frequency, retention, access controls, RPO/RTO, restore owner and a tested restore procedure before taking paid orders.
 - No migration, seed, database write, or remote/local database connection was made during this audit.
@@ -335,7 +335,7 @@ The following require owner decision and additional evidence before any removal:
 ## 18. Work that can proceed without touching a database
 
 - Draft/approve legal and customer-facing policy content, support/refund runbooks and pricing copy.
-- Completed after the audit: server-side image metadata stripping, customer upload/request quotas, and focused local tests; no remote migration was run.
+- Completed after the audit: server-side image metadata stripping, customer upload/request quotas, and focused local tests; no remote migration was run as part of that remediation.
 - Review accessibility, reduced-motion behavior, keyboard flows and mobile layout in an isolated browser.
 - Completed after the audit: pinned Three.js SRI and synchronized CSP hashes; browser/CDN runtime behavior remains unverified.
 - Reconcile stale documentation and produce a production variable-name checklist.

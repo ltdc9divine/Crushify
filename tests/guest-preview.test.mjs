@@ -73,20 +73,22 @@ describe("guest template preview", () => {
     assert.equal(location.reloaded, true);
   });
 
-  it("does not activate guest mode without the explicit flag", () => {
-    const body = fakeElement();
-    const context = {
-      URLSearchParams,
-      window: {},
-      location: { pathname: "/templates/say-yes/index.html", search: "?design=private-id", hash: "" },
-      history: { replaceState() { assert.fail("non-guest URL should not be rewritten"); } },
-      document: { body, createElement: fakeElement, querySelectorAll() { return []; } },
-    };
+  it("does not activate guest mode without the exact guest flag", () => {
+    for (const search of ["?design=private-id", "?guest", "?guest=0", "?guest=true"]) {
+      const body = fakeElement();
+      const context = {
+        URLSearchParams,
+        window: {},
+        location: { pathname: "/templates/say-yes/index.html", search, hash: "" },
+        history: { replaceState() { assert.fail("non-guest URL should not be rewritten"); } },
+        document: { body, createElement: fakeElement, querySelectorAll() { return []; } },
+      };
 
-    vm.runInNewContext(read("../shared/guest-preview.js"), context);
+      vm.runInNewContext(read("../shared/guest-preview.js"), context);
 
-    assert.equal(context.window.CRUSHIFY_GUEST_PREVIEW, false);
-    assert.equal(body.children.length, 0);
+      assert.equal(context.window.CRUSHIFY_GUEST_PREVIEW, false, search);
+      assert.equal(body.children.length, 0, search);
+    }
   });
 
   it("uses the current template's guest reset handler before falling back to a page reload", () => {
@@ -213,7 +215,8 @@ describe("guest template preview", () => {
     for (const source of [loveLetter, memories, proposal, distance, universe]) {
       assert.doesNotMatch(source, /\b(?:localStorage|sessionStorage)\b/);
     }
-    assert.match(loveLetter, /Object\.values\(F\)\.forEach\(e=>e\.addEventListener\('input',inp\)\)/);
+    assert.match(loveLetter, /Object\.values\(F\)\.forEach\(field=>field\.addEventListener\('input',input\)\)/);
+    assert.match(loveLetter, /const input=\(\)=>\{Object\.keys\(F\)\.forEach\(k=>D\[k\]=F\[k\]\.value\)/);
     assert.match(memories, /i\.oninput=\(\)=>\{D\[i\.dataset\.k\]=i\.value;soon\(\)\}/);
     assert.match(proposal, /i\.oninput=i\.onchange=\(\)=>\{D\[k\]=i\.value;apply\(\)\}/);
     assert.match(distance, /set\(S,el\.dataset\.k,v\);if\(el\.dataset\.k==='distance\.mode'\).*?changed\(/);
@@ -250,6 +253,117 @@ describe("guest template preview", () => {
     assert.doesNotMatch(sources.join("\n"), /\/api\/v1\/(?:orders|payments|checkout)\b/);
   });
 
+  it("preserves earlier guest photos when adding another Our Universe photo", async () => {
+    const source = read("../templates/our-universe/index.html");
+    const start = source.indexOf("async function addGuestPhoto(file){");
+    const end = source.indexOf("\nif(window.CRUSHIFY_GUEST_PREVIEW", start);
+    assert.ok(start >= 0 && end > start, "Our Universe guest photo handler is missing");
+    const guestPhotos = [
+      { def: true, guest: false },
+      { def: true, guest: false },
+    ];
+    const context = {
+      PH: guestPhotos,
+      URL: {
+        createObjectURL() { return "blob:guest-photo"; },
+        revokeObjectURL() {},
+      },
+      Image: class {
+        naturalWidth = 16;
+        naturalHeight = 9;
+        set src(_value) { this.onload(); }
+      },
+      document: {
+        createElement() {
+          return {
+            getContext() { return { drawImage() {} }; },
+          };
+        },
+      },
+      Math,
+      photosChanged() {},
+      setApiStatus() {},
+      toast() {},
+    };
+
+    await vm.runInNewContext(
+      `${source.slice(start, end)}; (async () => {
+        await addGuestPhoto({ type: "image/png", size: 12 });
+        await addGuestPhoto({ type: "image/png", size: 12 });
+        return PH.filter((photo) => photo.guest).length;
+      })()`,
+      context,
+    );
+
+    assert.equal(guestPhotos.filter((photo) => photo.guest).length, 2);
+    assert.ok(guestPhotos.every((photo) => photo.guest));
+  });
+
+  it("returns Say Yes preview to the editor before restoring trigger focus", () => {
+    const source = read("../templates/say-yes/say-yes.js");
+    const handlers = /\$\('#asRecipient'\)\.onclick=\(\)=>\{[^}]+\};\$\('#backEdit'\)\.onclick=\(\)=>\{[^}]+\};/.exec(source)?.[0];
+    assert.ok(handlers, "Say Yes preview handlers are missing");
+
+    const classes = new Set(["recipient", "pv"]);
+    const trigger = { focused: false, focus() { this.focused = true; } };
+    const back = {};
+    const context = {
+      $: (selector) => selector === "#backEdit" ? back : trigger,
+      document: {
+        body: {
+          classList: {
+            add(...names) { names.forEach((name) => classes.add(name)); },
+            remove(...names) { names.forEach((name) => classes.delete(name)); },
+          },
+        },
+      },
+    };
+
+    vm.runInNewContext(handlers, context);
+    back.onclick();
+
+    assert.equal(classes.has("recipient"), false);
+    assert.equal(classes.has("pv"), false);
+    assert.equal(trigger.focused, true);
+  });
+
+  it("keeps Our Universe fallback notices from blocking stage controls", () => {
+    const source = read("../templates/our-universe/index.html");
+    const noteStyle = /#note\{([^}]+)\}/.exec(source)?.[1];
+
+    assert.ok(noteStyle, "Our Universe fallback notice style is missing");
+    assert.match(noteStyle, /pointer-events:none/);
+  });
+
+  it("moves focus into and back out of the Our Universe story overlay", () => {
+    const source = read("../templates/our-universe/index.html");
+    const storyHandlers = /let storyTrigger=null;([\s\S]*?)function openLb/.exec(source)?.[1];
+
+    assert.ok(storyHandlers, "Our Universe story handlers are missing");
+    assert.match(storyHandlers, /if\(opening\)\$\('#s-x'\)\.focus\(\)/);
+    assert.match(storyHandlers, /restoreFocus&&storyTrigger\?\.isConnected\)storyTrigger\.focus\(\)/);
+    assert.match(source, /if\(!\$\('#story'\)\.hidden\)closeStory\(\)/);
+  });
+
+  it("disables Our Memories photo reorder controls across chapter boundaries", () => {
+    const source = read("../templates/our-memories/our-memories.js");
+    const photoEditor = /const phs=\(\)=>\{([\s\S]*?)function movePhoto/.exec(source)?.[1];
+
+    assert.ok(photoEditor, "Our Memories photo editor is missing");
+    assert.match(photoEditor, /i>0&&a\[i-1\]\.ch!==a\[i\]\.ch/);
+    assert.match(photoEditor, /i<a\.length-1&&a\[i\+1\]\.ch!==a\[i\]\.ch/);
+  });
+
+  it("restores Distance Means Nothing info-panel focus to its trigger", () => {
+    const source = read("../templates/distance-means-nothing/app.js");
+    const panelHandlers = /let panelTrigger=null;([\s\S]*?)const phase=/.exec(source)?.[1];
+
+    assert.ok(panelHandlers, "Distance Means Nothing panel handlers are missing");
+    assert.match(panelHandlers, /function hidePanel\(\)\{panel\.hidden=true;if\(panelTrigger\?\.isConnected\)panelTrigger\.focus\(\);panelTrigger=null\}/);
+    assert.match(panelHandlers, /function open\([^)]*\)\{if\(panel\.hidden\)panelTrigger=document\.activeElement/);
+    assert.match(source, /if\(!panel\.hidden\)hidePanel\(\);/);
+  });
+
   it("resets the affected guest editors and scenes without changing authenticated hydration", () => {
     const loveLetter = read("../templates/love-letter/index.html");
     const proposal = read("../templates/say-yes/say-yes.js");
@@ -279,6 +393,7 @@ describe("guest template preview", () => {
       "includedHostingPrice",
       "additionalHostingPrice",
       "lifetimePrice",
+      "hostingPresets",
       "pricingFormula",
       "pricingAvailability",
     ].map((id) => [id, { dataset: {}, textContent: "" }]));
@@ -302,6 +417,20 @@ describe("guest template preview", () => {
 
     assert.deepEqual(fallbackCatalog.pricing_policy, canonicalCatalog.pricing_policy);
     assert.deepEqual(fallbackCatalog.products, canonicalCatalog.products);
+    assert.deepEqual(
+      fallbackCatalog.storage_durations.map((plan) => [
+        plan.id,
+        plan.duration_months,
+        plan.lifetime,
+        plan.amount_minor,
+      ]),
+      canonicalCatalog.storage_durations.map((plan) => [
+        plan.id,
+        plan.duration_months,
+        plan.lifetime,
+        plan.amount_minor,
+      ]),
+    );
     assert.equal(fallbackCatalog.checkout_enabled, false);
 
     const requests = [];
@@ -319,6 +448,7 @@ describe("guest template preview", () => {
     assert.equal(elements.startingPrice.textContent, "59.000 đ");
     assert.equal(elements.additionalHostingPrice.textContent, "Mỗi tháng hosting thêm: 10.000 đ");
     assert.equal(elements.lifetimePrice.textContent, "Gói trọn đời: 199.000 đ");
+    assert.equal(elements.hostingPresets.textContent, "Tùy chọn hosting: 1, 3, 6, 12 tháng hoặc gói trọn đời.");
     assert.equal(elements.pricingAvailability.dataset.state, "locked");
     assert.match(elements.pricingAvailability.textContent, /Tạo đơn chưa mở/);
     assert.equal(warnings.length, 1);
@@ -332,11 +462,11 @@ describe("guest template preview", () => {
     const styles = read("../css/style.css");
     const cardElements = [...home.matchAll(/<article class="template-card"[^>]*data-href="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g)];
     const expectedCards = [
-      ["our-universe", "Vũ trụ của chúng mình", "Một vũ trụ nhỏ chỉ có hai người."],
-      ["love-letter", "Lá thư tình", "Mở phong thư, mở cả lòng mình."],
-      ["our-memories", "Kỷ niệm đôi mình", "Gom những khoảnh khắc thành một nơi."],
-      ["say-yes", "Hãy nói đồng ý!", "Một câu hỏi nhỏ, một khoảnh khắc nhớ lâu."],
-      ["distance-means-nothing", "Xa mặt không cách lòng", "Dành cho hai người dưới cùng một bầu trời."],
+      ["our-universe", "Our Universe", "Một vũ trụ nhỏ chỉ có hai người."],
+      ["love-letter", "Love Letter", "Mở phong thư, mở cả lòng mình."],
+      ["our-memories", "Our Memories", "Gom những khoảnh khắc thành một nơi."],
+      ["say-yes", "Say Yes", "Một câu hỏi nhỏ, một khoảnh khắc nhớ lâu."],
+      ["distance-means-nothing", "Distance Means Nothing", "Dành cho hai người dưới cùng một bầu trời."],
     ];
 
     assert.equal(cardElements.length, expectedCards.length);
@@ -365,9 +495,14 @@ describe("guest template preview", () => {
     assert.match(main, /template\.guestHref === card\.dataset\.href/);
     assert.match(main, /guestLink\.href = item\.guestHref/);
     assert.match(main, /modalChoose\.href = item\.guestHref/);
-    assert.match(main, /window\.location\.assign\(card\.dataset\.href\)/);
-    assert.match(styles, /\.template-card-link::after\{content:"";position:absolute;inset:0\}/);
-    assert.match(styles, /\.template-order-link,\.round-arrow,\.template-preview\{position:relative;z-index:1\}/);
+    assert.doesNotMatch(main, /window\.location\.assign\(card\.dataset\.href\)/);
+    assert.doesNotMatch(main, /card\.addEventListener\('click'/);
+    assert.match(main, /event\.key === 'Escape'/);
+    assert.match(main, /document\.addEventListener\('pointerdown'/);
+    assert.match(main, /\(min-width: 701px\)/);
+    assert.match(home, /<li id="hostingPresets">Đang tải các gói hosting…<\/li>/);
+    assert.doesNotMatch(styles, /\.template-card-link::after/);
+    assert.doesNotMatch(styles, /\.template-card\[data-href\]\{cursor:pointer\}/);
     assert.match(home, /href="templates\/our-universe\/index\.html\?guest=1" id="modalChoose"/);
   });
 

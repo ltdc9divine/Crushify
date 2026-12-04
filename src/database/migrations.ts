@@ -13,6 +13,41 @@ interface AppliedMigration {
   checksum: string;
 }
 
+export class MigrationCommitOutcomeUnknownError extends Error {
+  readonly version: number;
+  readonly cleanupFailed: boolean;
+
+  constructor(version: number, cleanupFailed = false) {
+    super(
+      `Migration ${version} commit outcome is unknown; inspect the migration ledger before retrying` +
+      (cleanupFailed ? " (transaction cleanup also failed)" : ""),
+    );
+    this.name = "MigrationCommitOutcomeUnknownError";
+    this.version = version;
+    this.cleanupFailed = cleanupFailed;
+  }
+}
+
+export class MigrationRollbackOutcomeUnknownError extends AggregateError {
+  readonly version: number;
+
+  constructor(version: number, errors: unknown[]) {
+    super(errors, `Migration ${version} failed and rollback outcome is unknown`);
+    this.name = "MigrationRollbackOutcomeUnknownError";
+    this.version = version;
+  }
+}
+
+export class MigrationTransactionCleanupError extends AggregateError {
+  readonly version: number;
+
+  constructor(version: number, errors: unknown[]) {
+    super(errors, `Migration ${version} transaction cleanup failed`);
+    this.name = "MigrationTransactionCleanupError";
+    this.version = version;
+  }
+}
+
 export function migrationChecksum(sql: string): string {
   return createHash("sha256").update(sql).digest("hex");
 }
@@ -41,6 +76,9 @@ export async function applyMigrations(
   }
   if (ordered.some((migration, index) => migration.version !== index + 1)) {
     throw new Error("Migration files must be numbered consecutively from version 1");
+  }
+  if (ordered.length === 0) {
+    throw new Error("No database migrations were found");
   }
 
   const schemaTable = await client.execute(
@@ -84,12 +122,20 @@ export async function applyMigrations(
     if (appliedVersions.has(migration.version)) continue;
 
     const transaction = await client.transaction("write");
+    let commitAttempted = false;
+    let failure: unknown;
     try {
       const foreignKeys = await transaction.execute("PRAGMA foreign_keys");
       if (Number(foreignKeys.rows[0]?.foreign_keys) !== 1) {
         throw new Error("Migration transaction does not enforce foreign keys");
       }
       await transaction.executeMultiple(migration.sql);
+      const violations = await transaction.execute("PRAGMA foreign_key_check");
+      if (violations.rows.length > 0) {
+        throw new Error(
+          `Migration ${migration.version} produced ${violations.rows.length} foreign-key violation(s)`,
+        );
+      }
       await transaction.execute({
         sql: `INSERT INTO schema_migrations (version, name, checksum, applied_at)
               VALUES (?, ?, ?, ?)`,
@@ -100,11 +146,42 @@ export async function applyMigrations(
           new Date().toISOString(),
         ],
       });
+      commitAttempted = true;
       await transaction.commit();
       newlyApplied.push(migration.version);
-    } finally {
-      transaction.close();
+    } catch (error) {
+      if (commitAttempted) {
+        failure = new MigrationCommitOutcomeUnknownError(migration.version);
+      } else {
+        failure = error;
+        try {
+          await transaction.rollback();
+        } catch (rollbackError) {
+          failure = new MigrationRollbackOutcomeUnknownError(
+            migration.version,
+            [error, rollbackError],
+          );
+        }
+      }
     }
+    try {
+      transaction.close();
+    } catch (closeError) {
+      if (commitAttempted || failure instanceof MigrationCommitOutcomeUnknownError) {
+        failure = new MigrationCommitOutcomeUnknownError(migration.version, true);
+      } else if (failure instanceof MigrationRollbackOutcomeUnknownError) {
+        failure = new MigrationRollbackOutcomeUnknownError(
+          migration.version,
+          [failure, closeError],
+        );
+      } else {
+        failure = new MigrationTransactionCleanupError(
+          migration.version,
+          failure ? [failure, closeError] : [closeError],
+        );
+      }
+    }
+    if (failure) throw failure;
   }
 
   const violations = await client.execute("PRAGMA foreign_key_check");

@@ -1,6 +1,28 @@
 (() => {
   "use strict";
 
+  const recipientParams = new URLSearchParams(location.search);
+  const recipientModeValues = recipientParams.getAll("mode");
+  const publicationValues = recipientParams.getAll("publication");
+  const recipientMode = recipientModeValues.length === 1 &&
+    recipientModeValues[0] === "recipient";
+  const publicationMode = publicationValues.length === 1 &&
+    /^g[A-Za-z0-9_-]{20,40}$/.test(publicationValues[0]);
+  const guestMode = recipientParams.get("guest") === "1";
+  const previewMode = recipientParams.has("preview");
+  const legacyLoveLetter = location.pathname === "/templates/love-letter/index.html" &&
+    recipientParams.has("d") && recipientParams.getAll("d").length === 1;
+  if (!guestMode && !previewMode &&
+      (publicationMode || legacyLoveLetter)) {
+    let robotsMeta = document.head.querySelector('meta[name="robots"]');
+    if (!robotsMeta) {
+      robotsMeta = document.createElement("meta");
+      document.head.append(robotsMeta);
+    }
+    robotsMeta.setAttribute("name", "robots");
+    robotsMeta.setAttribute("content", "noindex, nofollow");
+  }
+
   function showError(message) {
     const page = document.createElement("main");
     page.className = "crushify-publication-error";
@@ -16,8 +38,9 @@
   }
 
   async function loadPublication(templateId) {
+    const guestValues = new URLSearchParams(location.search).getAll("guest");
     if (window.CRUSHIFY_GUEST_PREVIEW === true ||
-        new URLSearchParams(location.search).get("guest") === "1") {
+        (guestValues.length === 1 && guestValues[0] === "1")) {
       return null;
     }
 
@@ -90,7 +113,13 @@
       }
     }
 
-    const slug = new URLSearchParams(location.search).get("publication");
+    const publicationValues = new URLSearchParams(location.search).getAll("publication");
+    if (publicationValues.length === 0) return null;
+    if (publicationValues.length !== 1) {
+      showError("Liên kết này không hợp lệ.");
+      return false;
+    }
+    const slug = publicationValues[0];
     if (!slug) return null;
     if (!/^g[A-Za-z0-9_-]{20,40}$/.test(slug)) {
       showError("Liên kết này không hợp lệ hoặc đã hết hạn.");

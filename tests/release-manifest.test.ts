@@ -44,12 +44,12 @@ test("Vercel release retains runtime entry points and migration packaging", asyn
   assert.equal(vercel.functions?.["api/[...path].ts"]?.includeFiles, "migrations/**");
   assert.equal(vercel.builds, undefined);
   assert.equal(packageJson.scripts?.build, undefined);
-  assert.match(handoff, /The 24 ordered SQL files/);
-  assert.match(handoff, /contiguous from `0001` through `0024`/);
+  assert.match(handoff, /The 25 ordered SQL files/);
+  assert.match(handoff, /contiguous from `0001` through `0025`/);
   assert.match(handoff, /src\/image-normalizer\.ts/);
   assert.match(handoff, /src\/platform\/node-image-normalizer\.ts/);
-  assert.match(migrationManifest, /ascending order, from 0001 through 0024/);
-  assert.match(databaseSchema, /24 numbered migrations, `0001`–`0024`/);
+  assert.match(migrationManifest, /ascending order, from 0001 through 0025/);
+  assert.match(databaseSchema, /25 numbered migration source files, `0001`–`0025`/);
   assert.match(versionedApiSource, /import handler from "\.\/\[\.\.\.path\]\.ts"/);
   for (const pattern of [
     ".agents",
@@ -93,6 +93,7 @@ test("Vercel release retains runtime entry points and migration packaging", asyn
     "migrations/0022_custom_design_customer_replies.sql",
     "migrations/0023_manual_bank_transfer_settlement.sql",
     "migrations/0024_manual_payment_activity_audit.sql",
+    "migrations/0025_test_order_isolation.sql",
   ]) {
     await access(join(root, file));
   }

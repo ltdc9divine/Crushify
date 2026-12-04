@@ -260,6 +260,35 @@ h1 {
   background: rgba(149, 115, 214, 0.14);
 }
 
+.test-payment-guide {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid rgba(255, 157, 201, 0.36);
+  border-radius: 12px;
+  background: rgba(149, 115, 214, 0.14);
+  text-align: left;
+}
+
+.test-payment-guide h2 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+
+.test-payment-guide p,
+.test-payment-guide ol {
+  color: #c5acbd;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.test-payment-guide ol {
+  padding-inline-start: 1.4rem;
+}
+
+.test-payment-guide li + li {
+  margin-top: 0.45rem;
+}
+
 .footer-note {
   margin: 24px 0 0;
   font-size: 0.82rem;

@@ -326,6 +326,7 @@ export default {
       const page = await env.ASSETS.fetch(new Request(pageUrl, { method: request.method }));
       const headers = new Headers(page.headers);
       headers.set("Cache-Control", "no-store");
+      headers.set("X-Robots-Tag", "noindex, nofollow");
       headers.set("Content-Security-Policy", PUBLICATION_SHELL_CSP);
       headers.set("X-Content-Type-Options", "nosniff");
       headers.set("Referrer-Policy", "no-referrer");

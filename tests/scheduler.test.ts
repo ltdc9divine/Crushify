@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { createClient } from "@libsql/client";
 import { applyMigrations, type SqlMigration } from "../src/database/migrations.ts";
 import { TursoDatabaseAdapter } from "../src/database/turso.ts";
+import { CRUSHIFY_PRODUCTION_TURSO_HOSTNAME } from "../src/database/turso-identity.ts";
 import { MemoryStorageAdapter } from "../src/storage/mock.ts";
 import type { Env } from "../src/types.ts";
 import {
@@ -50,7 +51,7 @@ describe("Vercel scheduled publication lifecycle", () => {
     };
     const baseEnvironment = {
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "libsql://crushify-production-test-org.turso.io",
+      TURSO_DATABASE_URL: `libsql://${CRUSHIFY_PRODUCTION_TURSO_HOSTNAME}`,
       TURSO_AUTH_TOKEN: "synthetic-token",
       STORAGE_PROVIDER: "cloudinary",
       CLOUDINARY_CLOUD_NAME: "crushify-production-test",

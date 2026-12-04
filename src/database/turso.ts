@@ -86,10 +86,14 @@ export class TursoDatabaseAdapter implements Database {
   }
 }
 
+export function createTursoClient(config: Config): Client {
+  return createClient({ ...config, intMode: "number" });
+}
+
 export async function connectTursoDatabase(
   config: Config,
 ): Promise<{ database: Database; close: () => void }> {
-  const client = createClient({ ...config, intMode: "number" });
+  const client = createTursoClient(config);
   try {
     await client.execute("PRAGMA foreign_keys = ON");
     const status = await client.execute("PRAGMA foreign_keys");

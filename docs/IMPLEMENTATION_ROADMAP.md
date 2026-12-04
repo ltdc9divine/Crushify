@@ -36,7 +36,7 @@
 - All five template pages now have customer-editor adapters for owner-scoped draft CRUD, schema validation, and optimistic revision handling; the other four use the shared editor module and Our Universe retains its own adapter.
 - Still needed: production email service, account lifecycle/privacy, and deployment-level verification of the full five-template journeys.
 - Implement restore/save status and account deletion request foundations.
-- All five template editor adapters are present in source. Production checkout remains disabled; see Sprint 5 for the local-only payment prototype and deployment/provider gates.
+- All five template editor adapters are present in source. Production real-money checkout remains disabled; a separately gated, allowlisted synthetic test-order path exists only for controlled verification. See Sprint 5 for payment and deployment/provider gates.
 
 ### Sprint 3 — Assets and private preview (1–2 weeks)
 
@@ -55,7 +55,7 @@
 
 ### Sprint 5 — Checkout/payment (1–2 weeks plus provider onboarding)
 
-- **Local prototype complete:** server-priced order snapshots, idempotency, 15-minute expiry, responsive checkout status page, HMAC-SHA256 SePay webhook verification, duplicate handling, mismatch/manual-review states, and a bounded internal recovery service for persisted webhook events. The approved standard catalog is source-defined; Preview checkout is opt-in and requires isolated Test-mode configuration, while Production checkout remains disabled.
+- **Local prototype complete:** server-priced order snapshots, idempotency, 15-minute expiry, responsive checkout status page, HMAC-SHA256 SePay webhook verification, duplicate handling, mismatch/manual-review states, and a bounded internal recovery service for persisted webhook events. The approved standard catalog is source-defined; Preview checkout is opt-in and requires isolated Test-mode configuration. Production real-money checkout remains disabled; the dedicated Production test path is allowlisted and test-order-only.
 - **Still required:** provider-account Test mode run, production candidate adapter/hosting approval, approved real catalog/pricing and terms, rate limits, a scheduled/operator recovery runner, provider reconciliation and admin review UI, monitoring, refunds, production entitlement/fulfillment integration, and independent security review.
 - Do not enable a purchase CTA or live payment. A SePay Test mode integration needs a provider account and isolated bank/webhook settings; no real banking/payment credentials have been supplied.
 
@@ -93,7 +93,7 @@ Foundational code through a staging self-service flow is roughly 6–10 engineer
 
 ## 6. Current commercial readiness verdict
 
-Current project has a **static catalog, five server-backed editor adapters, and local/test backend flows**. All five templates have source-level draft/editor integration; publication and payment use isolated runtime gates. The approved standard pricing policy is defined in source, not seeded into the `template_prices` fixture table. Local synthetic tests do not establish deployment or provider readiness. Production checkout/webhook settlement remain disabled; custom-project intake/quotes, admin review tooling, refunds, customer-facing legal/support policies, and production entitlement/fulfillment are not ready. Do not accept real orders until the relevant owner, deployment, and provider gates pass.
+Current project has a **static catalog, five server-backed editor adapters, and local/test backend flows**. All five templates have source-level draft/editor integration; publication and payment use isolated runtime gates. The approved standard pricing policy is defined in source, not seeded into the `template_prices` fixture table. Local synthetic tests do not establish deployment or provider readiness. Production real-money checkout/settlement remain disabled; the dedicated test mode is restricted to allowlisted synthetic test orders. Custom-project intake/quotes, admin review tooling, refunds, customer-facing legal/support policies, and production entitlement/fulfillment are not ready. Do not accept real orders until the relevant owner, deployment, and provider gates pass.
 
 ## 7. Cost and quota monitoring
 

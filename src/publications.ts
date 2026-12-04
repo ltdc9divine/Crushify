@@ -35,12 +35,13 @@ const FULFILLMENT_MAX_ATTEMPTS = 8;
 const FULFILLMENT_BASE_BACKOFF_MS = 30_000;
 const FULFILLMENT_MAX_BACKOFF_MS = 60 * 60_000;
 
-function verifiedFulfillmentOrder(orderId: string): string {
+function verifiedFulfillmentOrder(orderId: string, testOrdersOnly: boolean): string {
   return `EXISTS (
     SELECT 1 FROM orders o
     JOIN payments payment ON payment.order_id = o.id
       AND payment.provider IN ('SEPAY', 'MANUAL_BANK_TRANSFER')
     WHERE o.id = ${orderId} AND o.order_type = 'SELF_SERVICE'
+      ${testOrdersOnly ? "AND o.is_test_order = 1" : ""}
       AND o.status IN ('PAID','FULFILLING') AND o.paid_at IS NOT NULL
       AND o.payment_review_required = 0
       AND payment.status = 'SUCCEEDED' AND payment.review_required = 0
@@ -132,8 +133,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function publicationMutationsEnabled(env: Env): boolean {
+  const paymentPolicy = resolvePaymentEnvironmentPolicy(env);
   return (env.LOCAL_TEST_MODE === "true" && env.ENVIRONMENT === "local") ||
-    (env.ENVIRONMENT === "staging" && env.PREVIEW_CUSTOMER_FLOW_ENABLED === "true");
+    (env.ENVIRONMENT === "staging" && env.PREVIEW_CUSTOMER_FLOW_ENABLED === "true") ||
+    (env.ENVIRONMENT === "production" && paymentPolicy.mode === "sepay-test" &&
+      paymentPolicy.testDataOnly && paymentPolicy.fulfillmentEnabled);
 }
 
 async function requirePublicationMutations(requestId: string, env: Env): Promise<Response | null> {
@@ -175,6 +179,8 @@ async function paidOrderForOwner(
   customerId: string,
   orderId: string,
 ): Promise<EligibleOrder | null> {
+  const testOrdersOnly = env.ENVIRONMENT === "production" &&
+    resolvePaymentEnvironmentPolicy(env).testDataOnly;
   return env.DB.prepare(
     `SELECT o.id AS order_id, o.customer_id, d.id AS design_id, o.order_reference,
             o.design_revision, snapshot.design_revision AS design_current_revision,
@@ -199,6 +205,7 @@ async function paidOrderForOwner(
      JOIN template_versions v ON v.template_id = snapshot.template_id
        AND v.schema_version = snapshot.schema_version AND v.status = 'ACTIVE'
      WHERE o.id = ? AND o.customer_id = ? AND o.order_type = 'SELF_SERVICE'
+       ${testOrdersOnly ? "AND o.is_test_order = 1" : ""}
        AND o.status IN ('PAID','FULFILLING','FULFILLED') AND o.paid_at IS NOT NULL
        AND o.payment_review_required = 0
        AND o.design_revision IS NOT NULL
@@ -347,6 +354,10 @@ async function insertPublication(
            JOIN template_versions v ON v.template_id = snapshot.template_id
              AND v.schema_version = snapshot.schema_version AND v.status = 'ACTIVE'
            WHERE o.id = ? AND o.customer_id = ? AND o.order_type = 'SELF_SERVICE'
+             ${env.ENVIRONMENT === "production" &&
+                 resolvePaymentEnvironmentPolicy(env).testDataOnly
+                   ? "AND o.is_test_order = 1"
+                   : ""}
              AND o.status IN ('PAID','FULFILLING','FULFILLED')
              AND o.paid_at IS NOT NULL AND o.payment_review_required = 0
              AND o.design_revision = ? AND snapshot.design_revision = ? AND d.status = 'DRAFT'
@@ -1109,6 +1120,11 @@ async function publish(
 ): Promise<Response> {
   const row = await loadOwnedPublication(env, customerId, publicationId);
   if (!row) return apiError(requestId, 404, "NOT_FOUND", "Publication not found");
+  if (env.ENVIRONMENT === "production" &&
+      resolvePaymentEnvironmentPolicy(env).testDataOnly &&
+      (!row.order_id || !await paidOrderForOwner(env, customerId, row.order_id))) {
+    return apiError(requestId, 404, "NOT_FOUND", "Test publication not found");
+  }
   if (row.status === "REVOKED" || row.status === "EXPIRED" ||
       row.lifecycle_revision !== expectedLifecycle) {
     return apiError(requestId, 409, "CONFLICT", "Publication state changed; reload before publishing");
@@ -1381,6 +1397,11 @@ async function unpublishOrRevoke(
 ): Promise<Response> {
   const row = await loadOwnedPublication(env, customerId, publicationId);
   if (!row) return apiError(requestId, 404, "NOT_FOUND", "Publication not found");
+  if (env.ENVIRONMENT === "production" &&
+      resolvePaymentEnvironmentPolicy(env).testDataOnly &&
+      (!row.order_id || !await paidOrderForOwner(env, customerId, row.order_id))) {
+    return apiError(requestId, 404, "NOT_FOUND", "Test publication not found");
+  }
   if (row.lifecycle_revision !== expectedLifecycle ||
       (revoke ? row.status === "REVOKED" : row.status !== "PUBLISHED" && row.status !== "UNPUBLISHED")) {
     return apiError(requestId, 409, "CONFLICT", "Publication state changed; reload before continuing");
@@ -1400,7 +1421,11 @@ async function unpublishOrRevoke(
          THEN COALESCE(retention_delete_after_at, ?) ELSE retention_delete_after_at END,
        lifecycle_revision = lifecycle_revision + 1, updated_at = ?
      WHERE id = ? AND lifecycle_revision = ?
-       AND status IN ('PUBLISHED','UNPUBLISHED')`,
+       AND status IN ('PUBLISHED','UNPUBLISHED')
+       AND ${env.ENVIRONMENT === "production" &&
+           resolvePaymentEnvironmentPolicy(env).testDataOnly
+             ? "EXISTS (SELECT 1 FROM orders test_order WHERE test_order.id = publications.order_id AND test_order.is_test_order = 1)"
+             : "1 = 1"}`,
     ).bind(status, now, revoke ? 1 : 0, now, revoke ? 1 : 0, retentionUntil,
       now, publicationId, expectedLifecycle),
   ];
@@ -1456,6 +1481,11 @@ async function revokeAssetConsent(
 ): Promise<Response> {
   const row = await loadOwnedPublication(env, customerId, publicationId);
   if (!row) return apiError(requestId, 404, "NOT_FOUND", "Publication not found");
+  if (env.ENVIRONMENT === "production" &&
+      resolvePaymentEnvironmentPolicy(env).testDataOnly &&
+      (!row.order_id || !await paidOrderForOwner(env, customerId, row.order_id))) {
+    return apiError(requestId, 404, "NOT_FOUND", "Test publication not found");
+  }
   const consent = await env.DB.prepare(
     `SELECT id FROM publication_assets
      WHERE publication_id = ? AND asset_id = ? AND customer_id = ? AND revoked_at IS NULL`,
@@ -1516,6 +1546,11 @@ async function updateSnapshot(
   }
   const row = await loadOwnedPublication(env, customerId, publicationId);
   if (!row || !row.order_id) return apiError(requestId, 404, "NOT_FOUND", "Publication not found");
+  if (env.ENVIRONMENT === "production" &&
+      resolvePaymentEnvironmentPolicy(env).testDataOnly &&
+      !await paidOrderForOwner(env, customerId, row.order_id)) {
+    return apiError(requestId, 404, "NOT_FOUND", "Test publication not found");
+  }
   if (row.status !== "UNPUBLISHED") {
     return apiError(requestId, 409, "UNPUBLISH_REQUIRED", "Unpublish the current version before preparing an update");
   }
@@ -1659,6 +1694,7 @@ async function listCustomerWebsites(
     `SELECT d.id AS design_id, d.template_id, d.schema_version, d.revision, d.data_json,
             d.status AS design_status, t.title AS template_title,
             o.id AS order_id, o.order_reference, o.status AS order_status,
+            o.is_test_order,
             p.status AS payment_status,
             pub.id AS publication_id, pub.slug, pub.status AS publication_status,
             pub.lifecycle_revision, pub.published_at, pub.expires_at,
@@ -1726,6 +1762,7 @@ async function listCustomerWebsites(
     order_id: string | null;
     order_reference: string | null;
     order_status: string | null;
+    is_test_order: number | null;
     payment_status: string | null;
     publication_id: string | null;
     slug: string | null;
@@ -1789,6 +1826,7 @@ async function listCustomerWebsites(
   return jsonResponse({
     websites: rows.results.map((row) => ({
       ...row,
+      test_mode: row.is_test_order === 1,
       cleanup_pending: row.cleanup_pending === 1,
       deletion_requested: row.deletion_requested === 1,
       media_cleanup_pending: row.media_cleanup_pending === 1,
@@ -2000,7 +2038,10 @@ export async function handleFulfillmentForOrder(
        (status = 'FAILED' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) OR
        (status = 'PROCESSING' AND
          (lease_token IS NULL OR lease_expires_at <= ?))
-     ) AND ${verifiedFulfillmentOrder("fulfillment_jobs.order_id")}`,
+     ) AND ${verifiedFulfillmentOrder(
+       "fulfillment_jobs.order_id",
+       env.ENVIRONMENT === "production" && resolvePaymentEnvironmentPolicy(env).testDataOnly,
+     )}`,
   ).bind(timestamp, timestamp, leaseToken, leaseExpiresAt, orderId,
     FULFILLMENT_MAX_ATTEMPTS, timestamp, timestamp, timestamp).run();
   if (claimed.meta.changes !== 1) {
@@ -2035,7 +2076,10 @@ export async function handleFulfillmentForOrder(
            SELECT 1 FROM fulfillment_jobs
            WHERE order_id = ? AND status = 'PROCESSING' AND lease_token = ?
          )
-         AND ${verifiedFulfillmentOrder("orders.id")}`,
+         AND ${verifiedFulfillmentOrder(
+           "orders.id",
+           env.ENVIRONMENT === "production" && resolvePaymentEnvironmentPolicy(env).testDataOnly,
+         )}`,
     ).bind(nowIso(), orderId, orderId, leaseToken).run();
     if (started.meta.changes !== 1) throw new Error("PAID_ORDER_UNAVAILABLE");
 
@@ -2219,7 +2263,10 @@ export async function recoverPendingFulfillments(
        status IN ('PENDING','FAILED') OR
        (status = 'PROCESSING' AND
          (lease_token IS NULL OR lease_expires_at <= ?))
-     ) AND ${verifiedFulfillmentOrder("fulfillment_jobs.order_id")}`,
+     ) AND ${verifiedFulfillmentOrder(
+       "fulfillment_jobs.order_id",
+       env.ENVIRONMENT === "production" && resolvePaymentEnvironmentPolicy(env).testDataOnly,
+     )}`,
   ).bind(timestamp, FULFILLMENT_MAX_ATTEMPTS, timestamp).run();
   const rows = await env.DB.prepare(
     `SELECT order_id FROM fulfillment_jobs
@@ -2228,7 +2275,10 @@ export async function recoverPendingFulfillments(
        (status = 'FAILED' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) OR
        (status = 'PROCESSING' AND
          (lease_token IS NULL OR lease_expires_at <= ?))
-     ) AND ${verifiedFulfillmentOrder("fulfillment_jobs.order_id")}
+     ) AND ${verifiedFulfillmentOrder(
+       "fulfillment_jobs.order_id",
+       env.ENVIRONMENT === "production" && resolvePaymentEnvironmentPolicy(env).testDataOnly,
+     )}
      ORDER BY created_at LIMIT ?`,
   ).bind(FULFILLMENT_MAX_ATTEMPTS, timestamp, timestamp, timestamp, limit)
     .all<{ order_id: string }>();

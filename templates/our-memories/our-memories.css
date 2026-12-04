@@ -5,6 +5,8 @@ body{font:15px/1.5 "Playfair Display",Georgia,serif;color:#fbe9ee;overflow:hidde
 button,input,select,textarea{font:inherit}
 button{cursor:pointer;color:inherit}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+a:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:3px;box-shadow:0 0 0 5px var(--ac)}
+@media(forced-colors:active){a:focus-visible,summary:focus-visible{outline-color:Highlight;box-shadow:none}}
 #stage{position:fixed;inset:0 0 0 380px;overflow:hidden}
 body.recipient #stage{left:0}
 #c{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
@@ -34,6 +36,7 @@ body.open #tl{display:flex}
 body.open #nav{display:flex}
 #nav button{pointer-events:auto;width:46px;height:46px;border-radius:50%;border:1px solid #fff3;background:#0006;font-size:26px;line-height:1}
 body.twod #nav{display:none}
+body.twod .hud #reset,body.twod .hud #rot,body.twod .hud #prt{display:none}
 #replay{position:absolute;left:50%;bottom:80px;transform:translateX(-50%);z-index:3;border-color:var(--ac)}
 /* lightbox */
 #lb{position:absolute;inset:0;z-index:5;display:grid;place-items:center;background:#0008;backdrop-filter:blur(8px)}

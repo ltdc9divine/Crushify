@@ -4,6 +4,7 @@ import { createEmailService, type EmailMessage } from "../src/auth.ts";
 import { logSafeError } from "../src/logging.ts";
 import { createVercelApiHandler, validateVercelEnvironment } from "../src/platform/vercel.ts";
 import type { Database } from "../src/database.ts";
+import { CRUSHIFY_PRODUCTION_TURSO_HOSTNAME } from "../src/database/turso-identity.ts";
 import { MemoryStorageAdapter } from "../src/storage/mock.ts";
 import type { Env } from "../src/types.ts";
 
@@ -320,7 +321,7 @@ describe("pre-staging environment and storage isolation", () => {
     } | undefined;
     const production = createVercelApiHandler({
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "https://database.synthetic.invalid",
+      TURSO_DATABASE_URL: `libsql://${CRUSHIFY_PRODUCTION_TURSO_HOSTNAME}`,
       TURSO_AUTH_TOKEN: "synthetic-database-token",
       STORAGE_PROVIDER: "cloudinary",
       CLOUDINARY_CLOUD_NAME: "synthetic-production-cloud",
