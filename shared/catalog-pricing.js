@@ -33,6 +33,22 @@
       currency: "VND",
       available: true,
     }))),
+    storage_durations: Object.freeze([
+      ["1-month", "1 tháng", 1, false, 59000],
+      ["3-months", "3 tháng", 3, false, 79000],
+      ["6-months", "6 tháng", 6, false, 109000],
+      ["12-months", "12 tháng", 12, false, 169000],
+      ["lifetime", "Trọn đời", null, true, 199000],
+    ].map(([id, title, durationMonths, lifetime, amountMinor]) => Object.freeze({
+      id,
+      title,
+      duration_months: durationMonths,
+      lifetime,
+      amount_minor: amountMinor,
+      currency: "VND",
+      enabled: true,
+      price_configured: true,
+    }))),
     checkout_enabled: false,
   });
 
@@ -70,6 +86,22 @@
       `Đã gồm ${includedMonths} tháng hosting trong giá mẫu`;
     document.getElementById("additionalHostingPrice").textContent =
       `Mỗi tháng hosting thêm: ${formatVnd(policy.additional_month_price_minor)}`;
+    const durationPlans = Array.isArray(catalog?.storage_durations)
+      ? catalog.storage_durations.filter((plan) => plan?.enabled && plan?.price_configured)
+      : [];
+    const monthlyLabels = durationPlans
+      .filter((plan) => !plan.lifetime && Number.isInteger(plan.duration_months))
+      .map((plan) => String(plan.duration_months));
+    const hasLifetime = durationPlans.some((plan) => plan.lifetime);
+    const hostingParts = [];
+    if (monthlyLabels.length) hostingParts.push(`${monthlyLabels.join(", ")} tháng`);
+    if (hasLifetime) hostingParts.push("gói trọn đời");
+    const hostingPresets = document.getElementById("hostingPresets");
+    if (hostingPresets) {
+      hostingPresets.textContent = hostingParts.length
+        ? `Tùy chọn hosting: ${hostingParts.join(" hoặc ")}.`
+        : "Tùy chọn hosting đang được xác nhận.";
+    }
     document.getElementById("lifetimePrice").textContent =
       `Gói trọn đời: ${formatVnd(policy.lifetime_price_minor)}`;
     document.getElementById("pricingFormula").textContent =
@@ -93,6 +125,8 @@
     document.getElementById("includedHostingPrice").textContent = "Chưa có thông tin thời hạn hosting.";
     document.getElementById("additionalHostingPrice").textContent = "Chưa có thông tin giá hosting.";
     document.getElementById("lifetimePrice").textContent = "Chưa có thông tin gói trọn đời.";
+    const hostingPresets = document.getElementById("hostingPresets");
+    if (hostingPresets) hostingPresets.textContent = "Chưa có thông tin gói hosting.";
     document.getElementById("pricingFormula").textContent =
       "Không thể xác nhận giá hiện tại. Vui lòng tải lại trang trước khi tiếp tục.";
     const status = document.getElementById("pricingAvailability");

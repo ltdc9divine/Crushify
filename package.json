@@ -17,6 +17,8 @@
     "deploy:staging": "wrangler deploy --config wrangler.staging.jsonc",
     "db:preflight:turso:staging": "node --experimental-strip-types scripts/staging-turso.ts --preflight",
     "db:migrate:turso:staging": "node --experimental-strip-types scripts/staging-turso.ts --migrate",
+    "db:preflight:turso:production": "powershell -NoProfile -File scripts/production-turso.ps1 -Mode Preflight",
+    "db:migrate:turso:production": "powershell -NoProfile -File scripts/production-turso.ps1 -Mode Apply",
     "smoke:turso:staging": "node --experimental-strip-types scripts/smoke-turso-staging.ts",
     "smoke:cloudinary:staging": "node --experimental-strip-types scripts/smoke-cloudinary-staging.ts"
   },

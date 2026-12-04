@@ -15,6 +15,7 @@ import { detectImage, reconcileUploadAttemptCleanup } from "../src/assets.ts";
 import { stripImageMetadata } from "../src/image-sanitizer.ts";
 import type { ImageNormalizer, ImageContentType } from "../src/image-normalizer.ts";
 import { normalizeNodeImage } from "../src/platform/node-image-normalizer.ts";
+import { CRUSHIFY_PRODUCTION_TURSO_HOSTNAME } from "../src/database/turso-identity.ts";
 import { createVercelApiHandler } from "../src/platform/vercel.ts";
 import {
   cleanupAssets,
@@ -661,8 +662,8 @@ async function createOrderSnapshot(
       sql: `INSERT INTO orders (
               id, customer_id, order_type, status, currency, subtotal_minor, discount_minor, total_minor,
               design_id, idempotency_key, created_at, updated_at, paid_at, expires_at, order_reference,
-              design_revision, request_hash, payment_review_required
-            ) VALUES (?, ?, 'SELF_SERVICE', ?, 'VND', 1000, 0, 1000, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+              design_revision, request_hash, payment_review_required, is_test_order
+            ) VALUES (?, ?, 'SELF_SERVICE', ?, 'VND', 1000, 0, 1000, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`,
       args: [
         orderId, fixture.customerId, options.paid ? "PAID" : "AWAITING_PAYMENT",
         fixture.designId, id(), now, now, options.paid ? now : null,
@@ -1283,7 +1284,7 @@ describe("publication expiration lifecycle", () => {
     const secret = "local-synthetic-cron-secret-with-sufficient-length";
     const handler = createVercelApiHandler({
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "libsql://crushify-production-test-org.turso.io",
+      TURSO_DATABASE_URL: `libsql://${CRUSHIFY_PRODUCTION_TURSO_HOSTNAME}`,
       TURSO_AUTH_TOKEN: "synthetic-token",
       STORAGE_PROVIDER: "cloudinary",
       CLOUDINARY_CLOUD_NAME: "crushify-production-test",
@@ -1383,14 +1384,10 @@ describe("publication expiration lifecycle", () => {
         { expired: firstResult.expired, erased: firstResult.erased, retryable: firstResult.retryable },
         { expired: 1, erased: 0, retryable: 1 },
       );
-      assert.equal(firstResult.operations.fulfillmentRecovery.status, "completed");
-      assert.deepEqual(
-        {
-          attempted: firstResult.operations.fulfillmentRecovery.result?.attempted,
-          completed: firstResult.operations.fulfillmentRecovery.result?.completed,
-        },
-        { attempted: 1, completed: 1 },
-      );
+      assert.deepEqual(firstResult.operations.fulfillmentRecovery, {
+        status: "skipped",
+        reason: "runtime_policy",
+      });
       assert.equal(firstResult.operations.publicationLifecycle.status, "completed");
       assert.equal(firstResult.operations.uploadCleanup.status, "completed");
       assert.equal(firstResult.operations.uploadCleanup.result?.preserved, 1);
@@ -1409,11 +1406,11 @@ describe("publication expiration lifecycle", () => {
       assert.equal((await client.execute(
         "SELECT status FROM fulfillment_jobs WHERE order_id = ?",
         [fulfillmentOrder.orderId],
-      )).rows[0]?.status, "COMPLETED");
+      )).rows[0]?.status, "PENDING");
       assert.equal((await client.execute(
         "SELECT status FROM orders WHERE id = ?",
         [fulfillmentOrder.orderId],
-      )).rows[0]?.status, "FULFILLED");
+      )).rows[0]?.status, "PAID");
       assert.equal((await client.execute(
         "SELECT status FROM asset_upload_attempts WHERE id = ?",
         [cleanupAttempt.id],
@@ -1459,8 +1456,9 @@ describe("publication expiration lifecycle", () => {
         },
         { expired: 0, erased: 0, retryable: 1 },
       );
-      assert.deepEqual(sourceRetryResult.operations.fulfillmentRecovery.result, {
-        attempted: 0, completed: 0, retryable: 0, manualReview: 0,
+      assert.deepEqual(sourceRetryResult.operations.fulfillmentRecovery, {
+        status: "skipped",
+        reason: "runtime_policy",
       });
 
       const completed = await handler(new Request(
@@ -1502,22 +1500,23 @@ describe("publication expiration lifecycle", () => {
         },
         { expired: 0, erased: 0, retryable: 0 },
       );
-      assert.deepEqual(repeatedResult.operations.fulfillmentRecovery.result, {
-        attempted: 0, completed: 0, retryable: 0, manualReview: 0,
+      assert.deepEqual(repeatedResult.operations.fulfillmentRecovery, {
+        status: "skipped",
+        reason: "runtime_policy",
       });
     } finally {
       client.close();
     }
   });
 
-  it("continues publication and upload cleanup when Cron fulfillment recovery fails", async () => {
+  it("keeps Production fulfillment disabled while Cron maintenance continues", async () => {
     const client = createClient({ url: "file::memory:", intMode: "number" });
     const adapter = new TursoDatabaseAdapter(client);
     const storage = createStorage({ derivative: 0, source: 0 });
     const secret = "local-synthetic-cron-secret-with-sufficient-length";
     const handler = createVercelApiHandler({
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "libsql://crushify-production-test-org.turso.io",
+      TURSO_DATABASE_URL: `libsql://${CRUSHIFY_PRODUCTION_TURSO_HOSTNAME}`,
       TURSO_AUTH_TOKEN: "synthetic-token",
       STORAGE_PROVIDER: "cloudinary",
       CLOUDINARY_CLOUD_NAME: "crushify-production-test",
@@ -1554,28 +1553,29 @@ describe("publication expiration lifecycle", () => {
         WHEN NEW.status = 'PROCESSING'
         BEGIN SELECT RAISE(ABORT, 'injected recovery claim failure'); END`);
 
-      const failedRun = await handler(new Request(
+      const response = await handler(new Request(
         "https://crushify.test/api/cron/publication-lifecycle",
         { headers: { Authorization: `Bearer ${secret}` } },
       ));
-      assert.equal(failedRun.status, 503);
-      const failureResult = await failedRun.json() as {
+      assert.equal(response.status, 200);
+      const result = await response.json() as {
         failed: boolean;
         operations: {
-          fulfillmentRecovery: { status: string; error_code?: string };
+          fulfillmentRecovery: { status: string; reason?: string };
           publicationLifecycle: { status: string; result?: { expired: number } };
           uploadCleanup: { status: string; result?: { preserved: number } };
         };
       };
-      assert.equal(failureResult.failed, true);
-      assert.deepEqual(failureResult.operations.fulfillmentRecovery, {
-        status: "failed",
-        error_code: "DATABASE_ERROR",
+      assert.equal(result.failed, false);
+      const operationResults = result.operations;
+      assert.deepEqual(operationResults.fulfillmentRecovery, {
+        status: "skipped",
+        reason: "runtime_policy",
       });
-      assert.equal(failureResult.operations.publicationLifecycle.status, "completed");
-      assert.equal(failureResult.operations.publicationLifecycle.result?.expired, 1);
-      assert.equal(failureResult.operations.uploadCleanup.status, "completed");
-      assert.equal(failureResult.operations.uploadCleanup.result?.preserved, 1);
+      assert.equal(operationResults.publicationLifecycle.status, "completed");
+      assert.equal(operationResults.publicationLifecycle.result?.expired, 1);
+      assert.equal(operationResults.uploadCleanup.status, "completed");
+      assert.equal(operationResults.uploadCleanup.result?.preserved, 1);
       assert.equal((await client.execute(
         "SELECT status FROM publications WHERE id = ?",
         [expired.publicationId],
@@ -1589,20 +1589,14 @@ describe("publication expiration lifecycle", () => {
         [cleanupAttempt.id],
       )).rows[0]?.status, "ATTACHED");
 
-      await client.execute("DROP TRIGGER reject_fulfillment_claim");
-      const retry = await handler(new Request(
-        "https://crushify.test/api/cron/publication-lifecycle",
-        { headers: { Authorization: `Bearer ${secret}` } },
-      ));
-      assert.equal(retry.status, 200);
       assert.equal((await client.execute(
         "SELECT status FROM fulfillment_jobs WHERE order_id = ?",
         [paidOrder.orderId],
-      )).rows[0]?.status, "COMPLETED");
+      )).rows[0]?.status, "PENDING");
       assert.equal((await client.execute(
         "SELECT status FROM orders WHERE id = ?",
         [paidOrder.orderId],
-      )).rows[0]?.status, "FULFILLED");
+      )).rows[0]?.status, "PAID");
     } finally {
       client.close();
     }
@@ -1621,7 +1615,10 @@ describe("publication expiration lifecycle", () => {
       const env = {
         DB: adapter,
         STORAGE: storage,
-        ENVIRONMENT: "production",
+        ENVIRONMENT: "staging",
+        PREVIEW_CUSTOMER_FLOW_ENABLED: "true",
+        PAYMENT_MODE: "sepay-test",
+        APP_ORIGIN: "https://preview-guest-mode.crushify.test",
       } as Parameters<typeof runScheduledPublicationLifecycle>[0];
 
       await assert.rejects(
@@ -4338,7 +4335,7 @@ describe("publication expiration lifecycle", () => {
       )).rows[0]?.status, "READY");
 
       assert.deepEqual(await applyMigrations(client, migrations),
-        [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+        [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       assert.deepEqual(await applyMigrations(client, migrations), []);
       assert.deepEqual(
         (await client.execute(
@@ -4772,6 +4769,11 @@ describe("publication expiration lifecycle", () => {
         paymentEnv,
       );
       assert.equal(webhook.status, 200);
+      const settledBeforeDelete = await client.execute({
+        sql: "SELECT status FROM orders WHERE id = ?",
+        args: [order.orderId],
+      });
+      assert.equal(settledBeforeDelete.rows[0]?.status, "FULFILLED");
       gate.release();
       assert.notEqual((await deletion).status, 409);
 
@@ -6794,7 +6796,7 @@ describe("upload and design deletion concurrency", () => {
       }
 
       assert.deepEqual(await applyMigrations(client, migrations),
-        [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+        [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       assert.deepEqual(await applyMigrations(client, migrations), []);
 
       for (const fixture of protectedFixtures) {

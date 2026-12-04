@@ -13,13 +13,24 @@
   mainNav?.querySelectorAll('a').forEach(link => link.addEventListener('click', () => {
     setMenuOpen(false);
   }));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && mainNav?.classList.contains('open')) {
+      setMenuOpen(false);
+      menuToggle?.focus();
+    }
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!mainNav?.classList.contains('open')) return;
+    if (mainNav.contains(event.target) || menuToggle?.contains(event.target)) return;
+    setMenuOpen(false);
+  });
+  const wideNavigation = window.matchMedia?.('(min-width: 701px)');
+  wideNavigation?.addEventListener?.('change', event => {
+    if (event.matches) setMenuOpen(false);
+  });
 
   const chips = [...document.querySelectorAll('.filter-chip')];
   const cards = [...document.querySelectorAll('.template-card')];
-  cards.filter(card => card.dataset.href).forEach(card => card.addEventListener('click', event => {
-    if (event.target.closest('a, button')) return;
-    window.location.assign(card.dataset.href);
-  }));
   chips.forEach(chip => chip.addEventListener('click', () => {
     chips.forEach(item => {
       const active = item === chip;
@@ -33,11 +44,11 @@
   void window.loadCrushifyCatalogPricing();
 
   const templates = {
-    universe: { title: 'Vũ trụ của chúng mình', description: 'Một vũ trụ nhỏ chỉ có hai người. Gửi lời thương qua những vì sao và một trái tim đang phát sáng.', symbol: '♥', theme: 'universe', guestHref: 'templates/our-universe/index.html?guest=1' },
-    letter: { title: 'Lá thư tình', description: 'Một chiếc phong thư mở ra những lời bạn vẫn muốn nói. Nhẹ nhàng, riêng tư và thật nhiều cảm xúc.', symbol: '✉', theme: 'letter', guestHref: 'templates/love-letter/index.html?guest=1' },
-    memories: { title: 'Kỷ niệm đôi mình', description: 'Lưu những bức ảnh, ngày đặc biệt và khoảnh khắc nhỏ thành một cuốn album của hai người.', symbol: '♡', theme: 'memories', guestHref: 'templates/our-memories/index.html?guest=1' },
-    sayyes: { title: 'Hãy nói đồng ý!', description: 'Một lời hỏi dễ thương với những lựa chọn tương tác, dành cho một bất ngờ không thể đoán trước.', symbol: '♥', theme: 'sayyes', guestHref: 'templates/say-yes/index.html?guest=1' },
-    distance: { title: 'Xa mặt không cách lòng', description: 'Một món quà dành cho những trái tim ở xa nhưng vẫn hướng về cùng một nơi.', symbol: '☾', theme: 'distance', guestHref: 'templates/distance-means-nothing/index.html?guest=1' }
+    universe: { title: 'Our Universe', description: 'Một vũ trụ nhỏ chỉ có hai người. Gửi lời thương qua những vì sao và một trái tim đang phát sáng.', symbol: '♥', theme: 'universe', guestHref: 'templates/our-universe/index.html?guest=1' },
+    letter: { title: 'Love Letter', description: 'Một chiếc phong thư mở ra những lời bạn vẫn muốn nói. Nhẹ nhàng, riêng tư và thật nhiều cảm xúc.', symbol: '✉', theme: 'letter', guestHref: 'templates/love-letter/index.html?guest=1' },
+    memories: { title: 'Our Memories', description: 'Lưu những bức ảnh, ngày đặc biệt và khoảnh khắc nhỏ thành một cuốn album của hai người.', symbol: '♡', theme: 'memories', guestHref: 'templates/our-memories/index.html?guest=1' },
+    sayyes: { title: 'Say Yes', description: 'Một lời hỏi dễ thương với những lựa chọn tương tác, dành cho một bất ngờ không thể đoán trước.', symbol: '♥', theme: 'sayyes', guestHref: 'templates/say-yes/index.html?guest=1' },
+    distance: { title: 'Distance Means Nothing', description: 'Một món quà dành cho những trái tim ở xa nhưng vẫn hướng về cùng một nơi.', symbol: '☾', theme: 'distance', guestHref: 'templates/distance-means-nothing/index.html?guest=1' }
   };
   const modal = document.getElementById('previewModal');
   const modalTitle = document.getElementById('modalTitle');

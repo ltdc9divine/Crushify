@@ -157,6 +157,8 @@ async function operationsSnapshot(
     await Promise.all([
       env.DB.prepare(
         `SELECT o.id, o.order_reference, o.order_type, o.status, o.currency,
+                CASE WHEN o.is_test_order = 1 THEN 'TEST ONLY — NO REAL PAYMENT' ELSE 'NORMAL' END
+                  AS payment_environment,
                 o.total_minor, o.payment_review_required, o.renewal_publication_id,
                 o.created_at, o.expires_at, d.template_id, c.email
          FROM orders o
@@ -180,6 +182,8 @@ async function operationsSnapshot(
       }>(),
       env.DB.prepare(
         `SELECT p.id, p.order_id, o.order_reference, o.status AS order_status,
+                CASE WHEN o.is_test_order = 1 THEN 'TEST ONLY — NO REAL PAYMENT' ELSE 'NORMAL' END
+                  AS payment_environment,
                 c.email, p.provider, p.status, p.amount_minor, p.currency,
                 p.review_required, p.provider_payment_id, p.created_at, p.updated_at
          FROM payments p
@@ -190,6 +194,8 @@ async function operationsSnapshot(
       ).all(),
       env.DB.prepare(
         `SELECT evidence.id, evidence.payment_id, payment.order_id,
+                CASE WHEN order_row.is_test_order = 1 THEN 'TEST ONLY — NO REAL PAYMENT' ELSE 'NORMAL' END
+                  AS payment_environment,
                 order_row.order_reference, evidence.provider, evidence.evidence_source,
                 evidence.source_transaction_id, evidence.receiving_bank_account_id,
                 evidence.amount_minor, evidence.currency, evidence.status,
@@ -201,7 +207,14 @@ async function operationsSnapshot(
          LIMIT 50`,
       ).all(),
       env.DB.prepare(
-        `SELECT id, provider, event_id, order_reference, expected_amount_minor,
+        `SELECT id, provider, event_id, order_reference,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM orders test_order
+                  WHERE test_order.order_reference = payment_webhook_events.order_reference
+                    AND test_order.is_test_order = 1
+                ) THEN 'TEST ONLY — NO REAL PAYMENT' ELSE 'NORMAL / UNMATCHED' END
+                  AS payment_environment,
+                expected_amount_minor,
                 actual_amount_minor, outcome, review_reason, received_at, processed_at
          FROM payment_webhook_events
          WHERE outcome = 'MANUAL_REVIEW' OR review_reason IS NOT NULL
@@ -210,6 +223,8 @@ async function operationsSnapshot(
       ).all(),
       env.DB.prepare(
         `SELECT job.id, job.order_id, o.order_reference, o.status AS order_status,
+                CASE WHEN o.is_test_order = 1 THEN 'TEST ONLY — NO REAL PAYMENT' ELSE 'NORMAL' END
+                  AS payment_environment,
                 c.email, job.status, job.attempts, job.last_error_code,
                 job.next_attempt_at, job.lease_expires_at, job.created_at, job.updated_at
          FROM fulfillment_jobs job
@@ -219,7 +234,10 @@ async function operationsSnapshot(
          LIMIT 50`,
       ).all(),
       env.DB.prepare(
-        `SELECT p.id, p.order_id, o.order_reference, c.email, p.template_id,
+        `SELECT p.id, p.order_id, o.order_reference,
+                CASE WHEN o.is_test_order = 1 THEN 'TEST ONLY — NO REAL PAYMENT' ELSE 'NORMAL' END
+                  AS payment_environment,
+                c.email, p.template_id,
                 p.status, p.lifecycle_revision, p.activated_at, p.expires_at,
                 p.retention_delete_after_at, entitlement.status AS entitlement_status,
                 entitlement.expires_at AS entitlement_expires_at

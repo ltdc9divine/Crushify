@@ -991,8 +991,9 @@ try {
     },
     inspectWebhookEvent(transactionId) {
       const rows = queryLocalD1(
-        `SELECT outcome, review_reason, processing_attempts, provider_transaction_id,
-                order_reference, expected_amount_minor, actual_amount_minor
+        `SELECT event_id, outcome, review_reason, payload_hash, raw_payload, processed_at,
+                processing_attempts, provider_transaction_id, order_reference,
+                expected_amount_minor, actual_amount_minor
            FROM payment_webhook_events WHERE provider = 'SEPAY' AND event_id = '${transactionId}'`,
       );
       assert.equal(rows.length, 1);
@@ -2061,6 +2062,14 @@ try {
   const websites = await json("/publications", first);
   assert.equal(websites.response.status, 200);
   assert.ok(websites.body.websites.some((website) => website.publication_id === publicationId));
+  const secondCustomerWebsites = await json("/publications", second);
+  assert.equal(secondCustomerWebsites.response.status, 200);
+  assert.equal(
+    secondCustomerWebsites.body.websites.some((website) =>
+      website.design_id === designId || website.publication_id === publicationId),
+    false,
+    "the customer dashboard does not expose another customer's design or website",
+  );
 
   const referencedDelete = await json(`/assets/${goodImage.grant.asset_id}`, first, {
     method: "DELETE",

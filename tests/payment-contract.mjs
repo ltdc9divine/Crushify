@@ -1197,6 +1197,9 @@ export async function runPaymentContract({
       }
     }
   }
+  const webhookEventBeforeCollision = inspectWebhookEvent
+    ? await inspectWebhookEvent(collidingTransactionId)
+    : null;
   const evidenceOwnerBeforeCollision = inspectSettlementEvidenceOwner
     ? await inspectSettlementEvidenceOwner(collidingTransactionId)
     : null;
@@ -1240,6 +1243,34 @@ export async function runPaymentContract({
     body: duplicateTransactionPayload,
   });
   assert.equal(collision.response.status, 200);
+  if (inspectWebhookEvent) {
+    const collisionEvent = await inspectWebhookEvent(collidingTransactionId);
+    assert.equal(collisionEvent.outcome, "MANUAL_REVIEW");
+    assert.match(String(collisionEvent.review_reason ?? ""),
+      /Duplicate provider transaction ID has a different payload/);
+    assert.ok(String(collisionEvent.review_reason ?? "")
+      .includes(`payment_reference=${duplicateOrder.body.payment.reference}`),
+    `${label}: collision review retains the conflicting payment reference`);
+    for (const field of [
+      "event_id",
+      "payload_hash",
+      "raw_payload",
+      "provider_transaction_id",
+      "order_reference",
+      "expected_amount_minor",
+      "actual_amount_minor",
+      "processed_at",
+      "processing_attempts",
+    ]) {
+      assert.equal(collisionEvent[field], webhookEventBeforeCollision[field],
+        `${label}: hash collision preserves original ${field}`);
+    }
+  }
+  if (callFulfillmentForOrder) {
+    const collisionFulfillment = await callFulfillmentForOrder(duplicateOrder.body.order_id);
+    assert.equal(collisionFulfillment.completed, false,
+      `${label}: a collision-reviewed second order cannot enter fulfillment`);
+  }
   const collisionReview = await request(`/orders/${duplicateOrder.body.order_id}/status`, owner);
   assert.equal(collisionReview.body.status, expectedMode === "mock" ? "AWAITING_PAYMENT" : "MANUAL_REVIEW",
     `${label}: one provider transaction cannot pay a second order`);

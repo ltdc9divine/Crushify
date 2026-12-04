@@ -1,6 +1,7 @@
 import { apiError } from "../http.ts";
 import { handleApiRequest } from "../index.ts";
 import { connectDatabaseFromEnvironment } from "../database/provider.ts";
+import { CRUSHIFY_PRODUCTION_TURSO_HOSTNAME } from "../database/turso-identity.ts";
 import type { Database } from "../database.ts";
 import type { Storage } from "../storage.ts";
 import type { ImageNormalizer } from "../image-normalizer.ts";
@@ -12,7 +13,10 @@ import {
 import { MemoryStorageAdapter } from "../storage/mock.ts";
 import { runScheduledPublicationLifecycle } from "../scheduler.ts";
 import { logSafeError, logSafeInfo } from "../logging.ts";
-import { resolvePaymentEnvironmentPolicy } from "../payments/policy.ts";
+import {
+  resolvePaymentEnvironmentPolicy,
+  validProductionTestPaymentConfiguration,
+} from "../payments/policy.ts";
 import {
   SePayApiV2Client,
   SePayApiV2Error,
@@ -69,6 +73,12 @@ export interface VercelEnvironment {
   PREVIEW_CUSTOMER_FLOW_ENABLED?: string;
   PREVIEW_ASSET_UPLOADS_ENABLED?: string;
   PREVIEW_AUTH_ALLOWED_EMAILS?: string;
+  PRODUCTION_TEST_MODE_ENABLED?: string;
+  PRODUCTION_TEST_ALLOWED_EMAILS?: string;
+  PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET?: string;
+  PRODUCTION_TEST_SEPAY_BANK_CODE?: string;
+  PRODUCTION_TEST_SEPAY_BANK_ACCOUNT?: string;
+  PRODUCTION_TEST_SEPAY_ACCOUNT_NAME?: string;
   PREVIEW_PAYMENT_MODE?: string;
   PREVIEW_SEPAY_WEBHOOK_SECRET?: string;
   PREVIEW_SEPAY_BANK_CODE?: string;
@@ -189,6 +199,27 @@ function runtimeEnvironment(environment: VercelEnvironment): DeploymentEnvironme
 }
 
 function validateCredentialScope(environment: VercelEnvironment): boolean {
+  const productionTestValues = [
+    environment.PRODUCTION_TEST_ALLOWED_EMAILS,
+    environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET,
+    environment.PRODUCTION_TEST_SEPAY_BANK_CODE,
+    environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT,
+    environment.PRODUCTION_TEST_SEPAY_ACCOUNT_NAME,
+  ];
+  const hasProductionTestValues = productionTestValues.some((value) => value !== undefined);
+  const validProductionTestConfiguration = validProductionTestPaymentConfiguration({
+    enabled: environment.PRODUCTION_TEST_MODE_ENABLED,
+    webhookSecret: environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET,
+    bankCode: environment.PRODUCTION_TEST_SEPAY_BANK_CODE,
+    bankAccount: environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT,
+    allowedEmails: environment.PRODUCTION_TEST_ALLOWED_EMAILS,
+  });
+  const productionTestScopeValid = environment.VERCEL_ENV === "production"
+    ? environment.PRODUCTION_TEST_MODE_ENABLED === "true"
+      ? validProductionTestConfiguration
+      : (environment.PRODUCTION_TEST_MODE_ENABLED === undefined ||
+          environment.PRODUCTION_TEST_MODE_ENABLED === "false") && !hasProductionTestValues
+    : environment.PRODUCTION_TEST_MODE_ENABLED === undefined && !hasProductionTestValues;
   const hasUnscopedSePayConfiguration = [
     environment.SEPAY_API_TOKEN,
     environment.SEPAY_API_BASE_URL,
@@ -310,6 +341,7 @@ function validateCredentialScope(environment: VercelEnvironment): boolean {
   const localFlagsOutsideDevelopment = environment.VERCEL_ENV !== "development" &&
     hasLocalOnlyConfiguration;
   return !hasUnscopedSePayConfiguration &&
+    productionTestScopeValid &&
     !previewHasProductionCredentials &&
     !productionHasStagingCredentials &&
     !localHasRemoteCredentials &&
@@ -558,7 +590,9 @@ function validateDatabaseConfiguration(environment: VercelEnvironment): string |
       (protocol === "file:" || !isStagingDatabase)) {
     return "DATABASE_CONFIGURATION_ERROR";
   }
-  if (runtime === "production" && isStagingDatabase) {
+  if (runtime === "production" &&
+      (isStagingDatabase ||
+        parsedUrl.hostname.toLowerCase() !== CRUSHIFY_PRODUCTION_TURSO_HOSTNAME)) {
     return "DATABASE_CONFIGURATION_ERROR";
   }
   return null;
@@ -613,6 +647,14 @@ function runtimePaymentMode(environment: VercelEnvironment): Env["PAYMENT_MODE"]
   const runtime = runtimeEnvironment(environment);
   const previewEnabled = runtime === "staging" &&
     environment.PREVIEW_CUSTOMER_FLOW_ENABLED === "true";
+  const productionTestEnabled = runtime === "production" &&
+    validProductionTestPaymentConfiguration({
+      enabled: environment.PRODUCTION_TEST_MODE_ENABLED,
+      webhookSecret: environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET,
+      bankCode: environment.PRODUCTION_TEST_SEPAY_BANK_CODE,
+      bankAccount: environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT,
+      allowedEmails: environment.PRODUCTION_TEST_ALLOWED_EMAILS,
+    });
   const policy = resolvePaymentEnvironmentPolicy({
     ENVIRONMENT: runtime,
     LOCAL_TEST_MODE: environment.LOCAL_TEST_MODE === "true" &&
@@ -620,7 +662,20 @@ function runtimePaymentMode(environment: VercelEnvironment): Env["PAYMENT_MODE"]
       ? "true"
       : undefined,
     PREVIEW_CUSTOMER_FLOW_ENABLED: previewEnabled ? "true" : undefined,
-    PAYMENT_MODE: previewEnabled
+    PRODUCTION_TEST_MODE_ENABLED: productionTestEnabled ? "true" : undefined,
+    PRODUCTION_TEST_ALLOWED_EMAILS: productionTestEnabled
+      ? environment.PRODUCTION_TEST_ALLOWED_EMAILS
+      : undefined,
+    SEPAY_WEBHOOK_SECRET: productionTestEnabled
+      ? environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET
+      : undefined,
+    SEPAY_BANK_CODE: productionTestEnabled ? environment.PRODUCTION_TEST_SEPAY_BANK_CODE : undefined,
+    SEPAY_BANK_ACCOUNT: productionTestEnabled
+      ? environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT
+      : undefined,
+    PAYMENT_MODE: productionTestEnabled
+      ? "sepay-test"
+      : previewEnabled
       ? environment.PREVIEW_PAYMENT_MODE === "sepay-test" ||
           environment.PREVIEW_PAYMENT_MODE === "manual-bank-transfer"
         ? environment.PREVIEW_PAYMENT_MODE
@@ -642,11 +697,100 @@ function runtimePaymentMode(environment: VercelEnvironment): Env["PAYMENT_MODE"]
   return policy.mode ?? undefined;
 }
 
+function catalogEnvironment(
+  environment: VercelEnvironment,
+  origin: string,
+): Env {
+  const localTestEnabled = environment.VERCEL_ENV === "development" &&
+    environment.LOCAL_TEST_MODE === "true";
+  const previewCustomerFlowEnabled = environment.VERCEL_ENV === "preview" &&
+    environment.PREVIEW_CUSTOMER_FLOW_ENABLED === "true";
+  const productionTestEnabled = environment.VERCEL_ENV === "production" &&
+    validProductionTestPaymentConfiguration({
+      enabled: environment.PRODUCTION_TEST_MODE_ENABLED,
+      webhookSecret: environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET,
+      bankCode: environment.PRODUCTION_TEST_SEPAY_BANK_CODE,
+      bankAccount: environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT,
+      allowedEmails: environment.PRODUCTION_TEST_ALLOWED_EMAILS,
+    });
+  const previewManualTransferEnabled = previewCustomerFlowEnabled &&
+    environment.PREVIEW_PAYMENT_MODE === "manual-bank-transfer";
+
+  return {
+    DB: livenessDatabase,
+    ORDER_CREATION_DATABASE_CONFIGURED: validateDatabaseConfiguration(environment) === null,
+    ENVIRONMENT: runtimeEnvironment(environment),
+    APP_ORIGIN: origin,
+    LOCAL_TEST_MODE: localTestEnabled ? "true" : undefined,
+    LOCAL_TEST_PRICING_POLICY: localTestEnabled &&
+        environment.LOCAL_TEST_PRICING_POLICY === "true"
+      ? "true"
+      : undefined,
+    PREVIEW_CUSTOMER_FLOW_ENABLED: previewCustomerFlowEnabled ? "true" : undefined,
+    PRODUCTION_TEST_MODE_ENABLED: productionTestEnabled ? "true" : undefined,
+    PRODUCTION_TEST_ALLOWED_EMAILS: productionTestEnabled
+      ? environment.PRODUCTION_TEST_ALLOWED_EMAILS
+      : undefined,
+    PAYMENT_MODE: runtimePaymentMode(environment),
+    SEPAY_WEBHOOK_SECRET: productionTestEnabled
+      ? environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET
+      : previewCustomerFlowEnabled
+        ? environment.PREVIEW_SEPAY_WEBHOOK_SECRET
+        : localTestEnabled
+          ? environment.SEPAY_WEBHOOK_SECRET
+          : undefined,
+    SEPAY_BANK_CODE: productionTestEnabled
+      ? environment.PRODUCTION_TEST_SEPAY_BANK_CODE
+      : previewCustomerFlowEnabled
+        ? environment.PREVIEW_SEPAY_BANK_CODE
+        : localTestEnabled
+          ? environment.SEPAY_BANK_CODE
+          : undefined,
+    SEPAY_BANK_ACCOUNT: productionTestEnabled
+      ? environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT
+      : previewCustomerFlowEnabled
+        ? environment.PREVIEW_SEPAY_BANK_ACCOUNT
+        : localTestEnabled
+          ? environment.SEPAY_BANK_ACCOUNT
+          : undefined,
+    SEPAY_ACCOUNT_NAME: productionTestEnabled
+      ? environment.PRODUCTION_TEST_SEPAY_ACCOUNT_NAME
+      : previewCustomerFlowEnabled
+        ? environment.PREVIEW_SEPAY_ACCOUNT_NAME
+        : localTestEnabled
+          ? environment.SEPAY_ACCOUNT_NAME
+          : undefined,
+    MANUAL_BANK_CODE: localTestEnabled
+      ? environment.MANUAL_BANK_CODE
+      : previewManualTransferEnabled
+        ? environment.PREVIEW_MANUAL_BANK_CODE
+        : undefined,
+    MANUAL_BANK_ACCOUNT: localTestEnabled
+      ? environment.MANUAL_BANK_ACCOUNT
+      : previewManualTransferEnabled
+        ? environment.PREVIEW_MANUAL_BANK_ACCOUNT
+        : undefined,
+    MANUAL_ACCOUNT_NAME: localTestEnabled
+      ? environment.MANUAL_ACCOUNT_NAME
+      : previewManualTransferEnabled
+        ? environment.PREVIEW_MANUAL_ACCOUNT_NAME
+        : undefined,
+  };
+}
+
 function createStorage(
   environment: VercelEnvironment,
   dependencies: VercelRuntimeDependencies,
 ): Storage | undefined {
   const runtime = runtimeEnvironment(environment);
+  if (runtime === "production" &&
+      validProductionTestPaymentConfiguration({
+        enabled: environment.PRODUCTION_TEST_MODE_ENABLED,
+        webhookSecret: environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET,
+        bankCode: environment.PRODUCTION_TEST_SEPAY_BANK_CODE,
+        bankAccount: environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT,
+        allowedEmails: environment.PRODUCTION_TEST_ALLOWED_EMAILS,
+      })) return undefined;
   if (runtime === "staging" &&
       (environment.PREVIEW_CUSTOMER_FLOW_ENABLED !== "true" ||
         environment.PREVIEW_ASSET_UPLOADS_ENABLED !== "true")) return undefined;
@@ -1121,6 +1265,14 @@ export function createVercelApiHandler(
       return apiError(requestId(), 500, "RUNTIME_CONFIGURATION_ERROR", "Application origin is not configured for this runtime");
     }
 
+    if (url.pathname === "/api/v1/catalog") {
+      return withCors(
+        await handleApiRequest(request, catalogEnvironment(environment, origin)),
+        request,
+        origin,
+      );
+    }
+
     const databaseError = validateDatabaseConfiguration(environment);
     if (databaseError) {
       return withCors(
@@ -1177,6 +1329,14 @@ export function createVercelApiHandler(
           ENVIRONMENT: appEnvironment,
         })
       : undefined;
+    const productionTestModeEnabled = appEnvironment === "production" &&
+      validProductionTestPaymentConfiguration({
+        enabled: environment.PRODUCTION_TEST_MODE_ENABLED,
+        webhookSecret: environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET,
+        bankCode: environment.PRODUCTION_TEST_SEPAY_BANK_CODE,
+        bankAccount: environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT,
+        allowedEmails: environment.PRODUCTION_TEST_ALLOWED_EMAILS,
+      });
     const appEnv: Env = {
       DB: connection.database,
       STORAGE: storage,
@@ -1196,6 +1356,10 @@ export function createVercelApiHandler(
       PREVIEW_AUTH_ALLOWED_EMAILS: environment.VERCEL_ENV === "preview" &&
           environment.PREVIEW_CUSTOMER_FLOW_ENABLED === "true"
         ? environment.PREVIEW_AUTH_ALLOWED_EMAILS
+        : undefined,
+      PRODUCTION_TEST_MODE_ENABLED: productionTestModeEnabled ? "true" : undefined,
+      PRODUCTION_TEST_ALLOWED_EMAILS: productionTestModeEnabled
+        ? environment.PRODUCTION_TEST_ALLOWED_EMAILS
         : undefined,
       PREVIEW_MAIL_PROVIDER: environment.VERCEL_ENV === "preview" &&
           environment.PREVIEW_CUSTOMER_FLOW_ENABLED === "true" &&
@@ -1252,28 +1416,36 @@ export function createVercelApiHandler(
         : environment.VERCEL_ENV === "preview" &&
             environment.PREVIEW_CUSTOMER_FLOW_ENABLED === "true"
           ? environment.PREVIEW_SEPAY_WEBHOOK_SECRET
-          : undefined,
+          : productionTestModeEnabled
+            ? environment.PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET
+            : undefined,
       SEPAY_BANK_CODE: environment.VERCEL_ENV === "development" &&
           environment.LOCAL_TEST_MODE === "true"
         ? environment.SEPAY_BANK_CODE
         : environment.VERCEL_ENV === "preview" &&
             environment.PREVIEW_CUSTOMER_FLOW_ENABLED === "true"
           ? environment.PREVIEW_SEPAY_BANK_CODE
-          : undefined,
+          : productionTestModeEnabled
+            ? environment.PRODUCTION_TEST_SEPAY_BANK_CODE
+            : undefined,
       SEPAY_BANK_ACCOUNT: environment.VERCEL_ENV === "development" &&
           environment.LOCAL_TEST_MODE === "true"
         ? environment.SEPAY_BANK_ACCOUNT
         : environment.VERCEL_ENV === "preview" &&
             environment.PREVIEW_CUSTOMER_FLOW_ENABLED === "true"
           ? environment.PREVIEW_SEPAY_BANK_ACCOUNT
-          : undefined,
+          : productionTestModeEnabled
+            ? environment.PRODUCTION_TEST_SEPAY_BANK_ACCOUNT
+            : undefined,
       SEPAY_ACCOUNT_NAME: environment.VERCEL_ENV === "development" &&
           environment.LOCAL_TEST_MODE === "true"
         ? environment.SEPAY_ACCOUNT_NAME
         : environment.VERCEL_ENV === "preview" &&
             environment.PREVIEW_CUSTOMER_FLOW_ENABLED === "true"
           ? environment.PREVIEW_SEPAY_ACCOUNT_NAME
-          : undefined,
+          : productionTestModeEnabled
+            ? environment.PRODUCTION_TEST_SEPAY_ACCOUNT_NAME
+            : undefined,
       MANUAL_BANK_CODE: environment.VERCEL_ENV === "development" &&
           environment.LOCAL_TEST_MODE === "true"
         ? environment.MANUAL_BANK_CODE

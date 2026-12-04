@@ -96,7 +96,30 @@ export async function parseWebhookBody(rawBody: Uint8Array): Promise<ParsedWebho
       reviewReason: "Payload must be a JSON object",
     };
   }
-  const payload = value as SePayWebhookPayload;
+  const rawPayload = value as Record<string, unknown>;
+  const payload: SePayWebhookPayload = {};
+  const id = rawPayload.id;
+  if ((typeof id === "number" && Number.isSafeInteger(id) && id > 0) ||
+      (typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id))) {
+    payload.id = id;
+  }
+  if (typeof rawPayload.accountNumber === "string" &&
+      /^\d{5,20}$/.test(rawPayload.accountNumber)) {
+    payload.accountNumber = rawPayload.accountNumber;
+  }
+  if (rawPayload.code === null) {
+    payload.code = null;
+  } else if (typeof rawPayload.code === "string" &&
+      /^CRP[A-F0-9]{16}$/.test(rawPayload.code)) {
+    payload.code = rawPayload.code;
+  }
+  if (rawPayload.transferType === "in" || rawPayload.transferType === "out") {
+    payload.transferType = rawPayload.transferType;
+  }
+  if (typeof rawPayload.transferAmount === "number" &&
+      Number.isSafeInteger(rawPayload.transferAmount)) {
+    payload.transferAmount = rawPayload.transferAmount;
+  }
   const transactionId = typeof payload.id === "number" && Number.isSafeInteger(payload.id) && payload.id > 0
     ? String(payload.id)
     : typeof payload.id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(payload.id)

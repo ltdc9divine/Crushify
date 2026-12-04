@@ -4,6 +4,8 @@ html,body{height:100%;margin:0}
 body{font:16px/1.55 "Be Vietnam Pro",system-ui,sans-serif;color:#fbe9ee;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,var(--b1),var(--b2) 72%)}
 button,input,select,textarea{font:inherit}button{cursor:pointer;color:inherit}
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+a:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:3px;box-shadow:0 0 0 5px var(--ac)}
+@media(forced-colors:active){a:focus-visible,summary:focus-visible{outline-color:Highlight;box-shadow:none}}
 #stage{position:fixed;inset:0 0 0 380px;overflow:hidden}
 body.recipient #stage{left:0}
 #c{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
@@ -14,6 +16,7 @@ body.fade #veil{animation:vin 2.6s ease forwards}
 .hud button,.hud a,.actions button{background:#0006;border:1px solid #ffffff30;border-radius:99px;padding:7px 14px;backdrop-filter:blur(6px);font-size:13px;color:inherit;text-decoration:none}
 .hud button.off{opacity:.45}.only-edit{display:none}body.recipient:not(.locked) .only-edit{display:block}
 #note{position:absolute;top:60px;left:50%;transform:translateX(-50%);z-index:4;background:#0007;border:1px dashed var(--ac);padding:6px 12px;border-radius:8px;font-size:13px;margin:0}
+body.twod .hud #hHeart,body.twod .hud #hBox,body.twod .hud #reset,body.twod .hud #rot,body.twod .hud #prt{display:none}
 /* cards */
 .card{position:absolute;left:5vw;top:50%;transform:translateY(-44%);width:min(460px,42vw);max-height:80vh;overflow:auto;z-index:3;opacity:0;pointer-events:none;transition:opacity 1s,transform 1s}
 body[data-ph=intro] #ask,body[data-ph=yes] #yesP,body[data-ph=no] #noP{opacity:1;pointer-events:auto;transform:translateY(-50%)}

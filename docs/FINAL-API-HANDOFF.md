@@ -2,7 +2,7 @@
 
 ## Status and deployment model
 
-This is a placeholder-only owner checklist. No credentials are included here. No Vercel deployment, remote database connection or migration, provider connection, Sandbox transaction, or Production operation has been verified or performed.
+This is a placeholder-only owner checklist. No credentials are included here. This handoff does not establish the current Vercel deployment or remote database migration state; use current owner-confirmed operational evidence rather than inferring it from repository files. No remote operation was performed while preparing this handoff.
 
 Vercel serves the static site from the repository root and builds the TypeScript API functions from `api/`; `vercel.json` includes `migrations/**` with the catch-all API function. There is no separate application build script or `builds` override in `vercel.json`. Do not add a build step unless the deployment architecture changes. This local conclusion does not establish a successful Vercel deployment.
 
@@ -21,7 +21,7 @@ The Vercel payload includes the following runtime files and recursive static tre
 | Homepage and customer pages | `index.html`, `css/style.css`, `js/main.js`, `js/particle-heart.js`, `admin/index.html`, `admin/admin.css`, `admin/admin.js`, `account/websites/index.html`, `account/websites/websites.css`, `account/websites/websites.js`, `checkout/index.html`, `checkout/checkout.css`, `checkout/checkout.js`, `custom-design/index.html`, `custom-design/custom-design.css`, `custom-design/custom-design.js` |
 | Editor, publication, and shared runtime | `shared/customer-editor-data-url.js`, `shared/customer-editor.css`, `shared/customer-editor.js`, `shared/publication-bootstrap.css`, `shared/publication-bootstrap.js`, `p/index.html`, `p/publication.css`, `p/publication.js` |
 | Template static pages and assets | All files recursively under `templates/our-universe/`, `templates/love-letter/`, `templates/our-memories/`, `templates/say-yes/`, and `templates/distance-means-nothing/` |
-| Database release | The 24 ordered SQL files listed with SHA-256 checksums below. The API function's `includeFiles` setting must continue to include `migrations/**`. |
+| Database release | The 25 ordered SQL files listed with SHA-256 checksums below. The API function's `includeFiles` setting must continue to include `migrations/**`. |
 
 `.vercelignore` excludes local environment files and variable samples, `.agents/`, session state, docs, tests, scripts, local databases, logs, test output, Wrangler-only configuration, and unrelated Markdown. It does not exclude the API, source, migration, or static runtime trees. Review this ignore list whenever adding a runtime asset or changing Vercel's build process.
 
@@ -29,7 +29,7 @@ No separate production build is required by the current architecture: the static
 
 ## Migration release sequence
 
-Apply migrations only to a separately approved, isolated Preview database after verifying its identity and authorization. The current checked-in sequence is contiguous from `0001` through `0024`. SHA-256 values below are for the current local files; the migration loader compares names and checksums and applies them in numerical order. Do not edit an applied migration or infer remote ledger state from these local hashes.
+Apply migrations only to a separately approved, isolated Preview database after verifying its identity and authorization. The current checked-in sequence is contiguous from `0001` through `0025`. SHA-256 values below are for the current local files; the migration loader compares names and checksums and applies them in numerical order. Do not edit an applied migration or infer remote ledger state from these local hashes.
 
 | Version | File | SHA-256 |
 |---:|---|---|
@@ -57,6 +57,7 @@ Apply migrations only to a separately approved, isolated Preview database after 
 | 0022 | `migrations/0022_custom_design_customer_replies.sql` | `1d8625d50d2ea58f9bb815c5d50a6b179e2123e5282c97dc090d99f4162432c7` |
 | 0023 | `migrations/0023_manual_bank_transfer_settlement.sql` | `8d9896000cd14f53f8ef9a74a72e2e9d644e7809ce3096a7486372ca9a1bf75f` |
 | 0024 | `migrations/0024_manual_payment_activity_audit.sql` | `80683828a47b0f856c4589a83316e725154d0b1cc246dbb6a420d5e221ba031f` |
+| 0025 | `migrations/0025_test_order_isolation.sql` | `0e0331ec6af2aa0f66412c0fed36522b6c538660ed445671a1386e70e9fb07af` |
 
 The staging-specific Turso preflight and migration commands are `npm run db:preflight:turso:staging` and `npm run db:migrate:turso:staging`. They are remote operations and were not run. Use them only after a separate owner approval, target-hostname verification, isolated database confirmation, backup/recovery review, and inspection of the remote migration ledger.
 

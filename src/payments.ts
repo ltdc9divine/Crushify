@@ -11,6 +11,7 @@ import {
 } from "./payments/sepay.ts";
 import type { NormalizedPaymentTransaction } from "./payments/provider.ts";
 import {
+  isTestOrderEmailAllowed,
   resolvePaymentEnvironmentPolicy,
   type PaymentProviderId,
 } from "./payments/policy.ts";
@@ -65,6 +66,7 @@ interface OrderRow {
   pricing_snapshot_json: string | null;
   fulfillment_status: string | null;
   settlement_evidence_verified: number;
+  is_test_order: number;
 }
 
 interface PaymentRow {
@@ -89,7 +91,12 @@ interface WebhookReviewDetails {
   expectedAmountMinor?: number | null;
   actualAmountMinor?: number | null;
   orderReference?: string | null;
-  preserveOutcome?: boolean;
+  paymentReference?: string | null;
+  preserveExistingEvidence?: boolean;
+}
+
+function isWebhookEventReviewed(reviewReason: string | null): boolean {
+  return typeof reviewReason === "string" && reviewReason.trim().length > 0;
 }
 
 function selectedPaymentProvider(env: Env): PaymentProviderId {
@@ -112,7 +119,13 @@ function validManualBankTransferSettings(env: Env): boolean {
 
 function orderCreationAvailable(env: Env): boolean {
   const policy = resolvePaymentEnvironmentPolicy(env);
-  return policy.orderCreationEnabled &&
+  return env.ORDER_CREATION_DATABASE_CONFIGURED !== false &&
+    policy.orderCreationEnabled &&
+    (policy.mode !== "sepay-test" ||
+      Boolean(env.SEPAY_WEBHOOK_SECRET &&
+        env.SEPAY_WEBHOOK_SECRET.length >= (env.ENVIRONMENT === "production" ? 32 : 16) &&
+        env.SEPAY_BANK_CODE && /^[A-Z0-9]{2,20}$/i.test(env.SEPAY_BANK_CODE) &&
+        env.SEPAY_BANK_ACCOUNT && /^\d{5,20}$/.test(env.SEPAY_BANK_ACCOUNT))) &&
     (policy.mode !== "manual-bank-transfer" || validManualBankTransferSettings(env));
 }
 
@@ -123,6 +136,10 @@ function paymentModeError(
   requiresManualConfiguration = false,
 ): Response | null {
   const policy = resolvePaymentEnvironmentPolicy(env);
+  if (env.ORDER_CREATION_DATABASE_CONFIGURED === false) {
+    return apiError(requestId, 503, "DATABASE_CONFIGURATION_ERROR",
+      "Order creation database configuration is unavailable");
+  }
   if (requiresWebhookSecret && !policy.sepayWebhookEnabled) {
     return apiError(
       requestId,
@@ -142,7 +159,8 @@ function paymentModeError(
       "Manual bank-transfer details are not configured for this runtime");
   }
   if ((requiresWebhookSecret || policy.mode === "sepay-test") &&
-      (!env.SEPAY_WEBHOOK_SECRET || env.SEPAY_WEBHOOK_SECRET.length < 16)) {
+      (!env.SEPAY_WEBHOOK_SECRET ||
+        env.SEPAY_WEBHOOK_SECRET.length < (env.ENVIRONMENT === "production" ? 32 : 16))) {
     return apiError(requestId, 503, "PAYMENT_CONFIGURATION_ERROR", "Local webhook verification is not configured");
   }
   if (policy.mode === "sepay-test" &&
@@ -187,6 +205,7 @@ function paymentInstructions(env: Env, amount: number, reference: string) {
     };
   }
   if (mode !== "sepay-test") return null;
+  if (env.ENVIRONMENT === "production") return null;
   return sepayPaymentProvider.createInstructions({
     mode,
     amountMinor: amount,
@@ -217,6 +236,16 @@ function responseOrder(row: OrderRow, env: Env) {
   const instructions = status === "AWAITING_PAYMENT" && paymentStatus === "PENDING"
     ? paymentInstructions(env, row.total_minor, transferReference)
     : null;
+  const testInstructions = env.ENVIRONMENT === "production" &&
+      policy.mode === "sepay-test" && row.is_test_order === 1 &&
+      status === "AWAITING_PAYMENT" && paymentStatus === "PENDING"
+    ? {
+      method: "sepay-dashboard-simulation",
+      amount_minor: row.total_minor,
+      currency: row.currency,
+      reference: row.payment_reference,
+    }
+    : null;
   return {
     order_id: row.id,
     order_reference: row.order_reference,
@@ -239,12 +268,15 @@ function responseOrder(row: OrderRow, env: Env) {
       ? JSON.parse(row.pricing_snapshot_json) as StandardPriceSnapshot
       : null,
     fulfillment_status: row.fulfillment_status,
+    test_mode: Boolean(row.is_test_order),
     payment: {
       provider,
       status: paymentStatus,
       reference: row.payment_reference,
+      test_mode: Boolean(row.is_test_order),
       mock_mode: policy.mode === "mock",
       qr_url: instructions?.qrUrl ?? null,
+      test_instructions: testInstructions,
       instructions: instructions
         ? {
           bank_code: instructions.bankCode,
@@ -279,7 +311,8 @@ async function loadOrder(
             json_extract(storage_item.metadata_json, '$.lifetime') AS storage_lifetime,
             json_extract(storage_item.metadata_json, '$.pricing_snapshot') AS pricing_snapshot_json,
             fj.status AS fulfillment_status,
-            ${verifiedSettlementEvidence("p", "o")} AS settlement_evidence_verified
+            ${verifiedSettlementEvidence("p", "o")} AS settlement_evidence_verified,
+            o.is_test_order
      FROM orders o
      JOIN order_items i ON i.order_id = o.id AND i.item_type = 'TEMPLATE_LICENSE'
      JOIN payments p ON p.order_id = o.id AND p.provider = ?
@@ -359,6 +392,16 @@ async function createOrder(
   if (required.response) return required.response;
   const csrf = await requireCsrf(request, env, required.session!, requestId);
   if (csrf) return csrf;
+  const paymentPolicy = resolvePaymentEnvironmentPolicy(env);
+  if (paymentPolicy.testDataOnly && env.ENVIRONMENT === "production") {
+    const customer = await env.DB.prepare(
+      "SELECT email_normalized FROM customers WHERE id = ? AND status = 'ACTIVE'",
+    ).bind(required.session!.customerId).first<{ email_normalized: string }>();
+    if (!customer || !isTestOrderEmailAllowed(env, customer.email_normalized)) {
+      return apiError(requestId, 403, "TEST_ACCOUNT_NOT_ALLOWED",
+        "This account is not authorized to create Production test orders");
+    }
+  }
   const idempotencyKey = request.headers.get("idempotency-key");
   if (!validIdempotencyKey(idempotencyKey)) {
     return apiError(requestId, 400, "VALIDATION_ERROR", "A valid Idempotency-Key header is required");
@@ -427,6 +470,8 @@ async function createOrder(
     return apiError(requestId, 400, "VALIDATION_ERROR", "Image consent must not contain duplicates");
   }
   const ownerId = required.session!.customerId;
+  const productionTestOrdersOnly = env.ENVIRONMENT === "production" &&
+    paymentPolicy.testDataOnly;
   const requestFingerprintInput = {
     design_id: body.design_id,
     storage_plan_id: requestedPlan.id,
@@ -449,14 +494,19 @@ async function createOrder(
     return stored.request_hash === legacyFingerprint;
   };
   const prior = await env.DB.prepare(
-    `SELECT id, request_hash, renewal_publication_id FROM orders
+    `SELECT id, request_hash, renewal_publication_id, is_test_order FROM orders
      WHERE customer_id = ? AND idempotency_key = ?`,
   ).bind(ownerId, idempotencyKey).first<{
     id: string;
     request_hash: string | null;
     renewal_publication_id: string | null;
+    is_test_order: number;
   }>();
   if (prior) {
+    if (Boolean(prior.is_test_order) !== paymentPolicy.testDataOnly) {
+      return apiError(requestId, 409, "IDEMPOTENCY_CONFLICT",
+        "Idempotency-Key belongs to an order created in another payment mode");
+    }
     if (!await matchesStoredRequestHash(prior)) {
       return apiError(requestId, 409, "IDEMPOTENCY_CONFLICT", "Idempotency-Key was already used for another request");
     }
@@ -475,6 +525,9 @@ async function createOrder(
        JOIN designs d ON d.id = p.design_id AND d.customer_id = ?
        WHERE p.id = ? AND p.status IN ('PUBLISHED','UNPUBLISHED','EXPIRED')
          AND p.renderer_version <> 'unsupported'
+         AND ${productionTestOrdersOnly
+           ? "EXISTS (SELECT 1 FROM orders test_order WHERE test_order.id = p.order_id AND test_order.is_test_order = 1)"
+           : "1 = 1"}
          AND (p.retention_delete_after_at IS NULL OR p.retention_delete_after_at > ?)`,
     ).bind(ownerId, body.renewal_publication_id, renewalRequestedAt).first<{
       id: string;
@@ -491,6 +544,9 @@ async function createOrder(
        JOIN designs d ON d.id = p.design_id AND d.customer_id = ?
        WHERE d.id = ? AND p.status IN ('PUBLISHED','UNPUBLISHED','EXPIRED')
          AND p.renderer_version <> 'unsupported'
+         AND ${productionTestOrdersOnly
+           ? "EXISTS (SELECT 1 FROM orders test_order WHERE test_order.id = p.order_id AND test_order.is_test_order = 1)"
+           : "1 = 1"}
          AND (p.retention_delete_after_at IS NULL OR p.retention_delete_after_at > ?)`,
     ).bind(ownerId, body.design_id, renewalRequestedAt).first<{
       id: string;
@@ -737,9 +793,9 @@ async function createOrder(
       `INSERT INTO orders (
          id, customer_id, order_type, status, currency, subtotal_minor, discount_minor,
          total_minor, design_id, renewal_publication_id, idempotency_key, created_at, updated_at, expires_at,
-         order_reference, design_revision, request_hash, payment_review_required
+         order_reference, design_revision, request_hash, payment_review_required, is_test_order
        )
-       SELECT ?, ?, 'SELF_SERVICE', 'AWAITING_PAYMENT', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0
+       SELECT ?, ?, 'SELF_SERVICE', 'AWAITING_PAYMENT', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?
        WHERE EXISTS (
          SELECT 1
          FROM designs d
@@ -759,6 +815,9 @@ async function createOrder(
              WHERE renewal.id = ? AND renewal.design_id = d.id
                AND renewal.status IN ('PUBLISHED','UNPUBLISHED','EXPIRED')
                AND (renewal.retention_delete_after_at IS NULL OR renewal.retention_delete_after_at > ?)
+               AND ${productionTestOrdersOnly
+                 ? "EXISTS (SELECT 1 FROM orders test_order WHERE test_order.id = renewal.order_id AND test_order.is_test_order = 1)"
+                 : "1 = 1"}
                AND EXISTS (
                  SELECT 1 FROM storage_entitlements entitlement
                  WHERE entitlement.publication_id = renewal.id
@@ -784,6 +843,7 @@ async function createOrder(
        )`,
     ).bind(orderId, ownerId, "VND", amount, amount, design.id, renewalPublicationId,
       idempotencyKey, now, now, expiresAt, orderReference, design.revision, fingerprint,
+      paymentPolicy.testDataOnly ? 1 : 0,
       design.storage_plan_id, design.id, ownerId, design.revision, design.template_id,
       design.schema_version, !localFixturePricing || Boolean(renewalPublicationId) ? 1 : 0,
       templateAmount, "VND",
@@ -882,14 +942,19 @@ async function createOrder(
   } catch (error) {
     if (!(error instanceof DatabaseError) || error.code !== "CONSTRAINT") throw error;
     const raced = await env.DB.prepare(
-      `SELECT id, request_hash, renewal_publication_id FROM orders
+      `SELECT id, request_hash, renewal_publication_id, is_test_order FROM orders
        WHERE customer_id = ? AND idempotency_key = ?`,
     ).bind(ownerId, idempotencyKey).first<{
       id: string;
       request_hash: string | null;
       renewal_publication_id: string | null;
+      is_test_order: number;
     }>();
     if (!raced) throw error;
+    if (Boolean(raced.is_test_order) !== paymentPolicy.testDataOnly) {
+      return apiError(requestId, 409, "IDEMPOTENCY_CONFLICT",
+        "Idempotency-Key belongs to an order created in another payment mode");
+    }
     if (!await matchesStoredRequestHash(raced)) {
       return apiError(requestId, 409, "IDEMPOTENCY_CONFLICT", "Idempotency-Key was already used for another request");
     }
@@ -966,6 +1031,7 @@ async function listStoragePlans(env: Env, requestId: string): Promise<Response> 
   if (!localFixturePricing) {
     return jsonResponse({
       checkout_enabled: orderCreationAvailable(env),
+      test_mode: resolvePaymentEnvironmentPolicy(env).testDataOnly,
       renewal_month_price_minor: STANDARD_HOSTING_MONTHLY_ADDITION_MINOR,
       plans: STORAGE_DURATIONS.map((plan) => {
         const amountMinor = standardRenewalAmountMinor(plan);
@@ -1069,18 +1135,40 @@ async function markWebhookReview(
   statements.push(
     env.DB.prepare(
       `UPDATE payment_webhook_events
-       SET outcome = CASE WHEN ? = 1 THEN outcome ELSE 'MANUAL_REVIEW' END,
-           review_reason = ?, processed_at = ?,
-           order_reference = COALESCE(?, order_reference),
-           expected_amount_minor = COALESCE(?, expected_amount_minor),
-           actual_amount_minor = COALESCE(?, actual_amount_minor)
+       SET outcome = 'MANUAL_REVIEW',
+           raw_payload = CASE WHEN ? = 1 THEN raw_payload ELSE '{}' END,
+           review_reason = CASE
+             WHEN review_reason IS NULL OR review_reason = '' THEN ?
+             WHEN instr(review_reason, ?) > 0 THEN review_reason
+             ELSE review_reason || ' | ' || ?
+           END,
+           processed_at = CASE WHEN ? = 1 THEN COALESCE(processed_at, ?) ELSE ? END,
+           order_reference = CASE WHEN ? = 1 THEN order_reference
+                                  ELSE COALESCE(?, order_reference) END,
+           expected_amount_minor = CASE WHEN ? = 1 THEN expected_amount_minor
+                                        ELSE COALESCE(?, expected_amount_minor) END,
+           actual_amount_minor = CASE WHEN ? = 1 THEN actual_amount_minor
+                                      ELSE COALESCE(?, actual_amount_minor) END
        WHERE provider = ? AND event_id = ?
          AND (? = 1 OR outcome = 'RECEIVED')`,
-    ).bind(details.preserveOutcome ? 1 : 0, reason, now,
+    ).bind(details.preserveExistingEvidence ? 1 : 0,
+      details.paymentReference
+        ? `${reason}; payment_reference=${details.paymentReference}`
+        : reason,
+      details.paymentReference
+        ? `${reason}; payment_reference=${details.paymentReference}`
+        : reason,
+      details.paymentReference
+        ? `${reason}; payment_reference=${details.paymentReference}`
+        : reason,
+      details.preserveExistingEvidence ? 1 : 0, now, now,
+      details.preserveExistingEvidence ? 1 : 0,
       details.orderReference ?? payment?.order_reference ?? null,
+      details.preserveExistingEvidence ? 1 : 0,
       details.expectedAmountMinor ?? payment?.amount_minor ?? null,
+      details.preserveExistingEvidence ? 1 : 0,
       details.actualAmountMinor ?? null,
-      SEPAY_PROVIDER, eventId, details.preserveOutcome ? 1 : 0),
+      SEPAY_PROVIDER, eventId, details.preserveExistingEvidence ? 1 : 0),
   );
   await env.DB.batch(statements);
 }
@@ -1100,10 +1188,15 @@ async function processWebhookEvent(
   ).bind(attemptAt, SEPAY_PROVIDER, eventId).run();
   if (attempt.meta.changes !== 1) return;
   const stored = await env.DB.prepare(
-    `SELECT outcome, raw_payload FROM payment_webhook_events
+    `SELECT outcome, raw_payload, review_reason FROM payment_webhook_events
      WHERE provider = ? AND event_id = ?`,
-  ).bind(SEPAY_PROVIDER, eventId).first<{ outcome: string | null; raw_payload: string }>();
+  ).bind(SEPAY_PROVIDER, eventId).first<{
+    outcome: string | null;
+    raw_payload: string;
+    review_reason: string | null;
+  }>();
   if (!stored || stored.outcome !== "RECEIVED") return;
+  if (isWebhookEventReviewed(stored.review_reason)) return;
   if (!transactionId || !payload || reviewReason) {
     await markWebhookReview(env, eventId, reviewReason ?? "Webhook payload is incomplete", undefined, {
       actualAmountMinor: payload && Number.isSafeInteger(payload.transferAmount)
@@ -1125,12 +1218,13 @@ async function processWebhookEvent(
               (SELECT CAST(json_extract(i.metadata_json, '$.pricing_snapshot.total_minor') AS INTEGER)
                FROM order_items i WHERE i.order_id = o.id AND i.item_type = 'ADD_ON') AS snapshot_total_minor
        FROM payments p JOIN orders o ON o.id = p.order_id
-       WHERE p.provider = ? AND p.payment_reference = ?`,
+       WHERE p.provider = ? AND p.payment_reference = ? AND o.is_test_order = 1`,
     ).bind(SEPAY_PROVIDER, transaction.paymentReference).first<PaymentRow>()
     : null;
   if (!payment) {
     await markWebhookReview(env, eventId, "No order matches this payment reference", undefined, {
       actualAmountMinor: transaction.amountMinor,
+      paymentReference: transaction.paymentReference,
     });
     return;
   }
@@ -1184,7 +1278,8 @@ async function processWebhookEvent(
          WHERE p.id = ? AND p.provider = ? AND p.payment_reference = ?
            AND p.status = 'PENDING' AND p.provider_payment_id IS NULL
            AND p.review_required = 0 AND p.amount_minor = ?
-           AND p.currency = 'VND' AND o.status = 'AWAITING_PAYMENT'
+           AND p.currency = 'VND' AND o.is_test_order = 1
+           AND o.status = 'AWAITING_PAYMENT'
            AND o.payment_review_required = 0 AND o.expires_at > ?
            AND o.total_minor = p.amount_minor AND o.currency = p.currency
            AND NOT EXISTS (
@@ -1218,7 +1313,8 @@ async function processWebhookEvent(
                AND evidence.currency = payments.currency
            )
            AND EXISTS (
-             SELECT 1 FROM orders WHERE id = ? AND status = 'AWAITING_PAYMENT'
+             SELECT 1 FROM orders WHERE id = ? AND is_test_order = 1
+               AND status = 'AWAITING_PAYMENT'
                AND payment_review_required = 0 AND expires_at > ?
              AND total_minor = ? AND currency = ?
            )`,
@@ -1226,7 +1322,8 @@ async function processWebhookEvent(
         payment.order_id, now, payment.order_total_minor, payment.order_currency),
       env.DB.prepare(
         `UPDATE orders SET status = 'PAID', paid_at = ?, updated_at = ?
-         WHERE id = ? AND status = 'AWAITING_PAYMENT' AND payment_review_required = 0
+         WHERE id = ? AND is_test_order = 1
+           AND status = 'AWAITING_PAYMENT' AND payment_review_required = 0
            AND EXISTS (
              SELECT 1 FROM payments WHERE id = ? AND status = 'SUCCEEDED'
                AND provider_payment_id = ?
@@ -1249,7 +1346,8 @@ async function processWebhookEvent(
         `UPDATE payment_webhook_events
          SET outcome = CASE WHEN EXISTS (
              SELECT 1 FROM orders o JOIN payments p ON p.order_id = o.id
-             WHERE o.id = ? AND o.status = 'PAID' AND p.id = ?
+             WHERE o.id = ? AND o.is_test_order = 1
+               AND o.status = 'PAID' AND p.id = ?
                AND p.status = 'SUCCEEDED' AND p.provider_payment_id = ?
                AND EXISTS (
                  SELECT 1 FROM payment_settlement_evidence evidence
@@ -1263,7 +1361,8 @@ async function processWebhookEvent(
            ) THEN 'PROCESSED' ELSE 'MANUAL_REVIEW' END,
            review_reason = CASE WHEN EXISTS (
              SELECT 1 FROM orders o JOIN payments p ON p.order_id = o.id
-             WHERE o.id = ? AND o.status = 'PAID' AND p.id = ?
+             WHERE o.id = ? AND o.is_test_order = 1
+               AND o.status = 'PAID' AND p.id = ?
                AND p.status = 'SUCCEEDED' AND p.provider_payment_id = ?
                AND EXISTS (
                  SELECT 1 FROM payment_settlement_evidence evidence
@@ -1275,7 +1374,7 @@ async function processWebhookEvent(
                    AND evidence.currency = p.currency
                )
            ) THEN NULL ELSE 'Order or payment state changed while processing webhook' END,
-           processed_at = ?, order_reference = ?, expected_amount_minor = ?,
+           processed_at = ?, raw_payload = '{}', order_reference = ?, expected_amount_minor = ?,
            actual_amount_minor = ?
          WHERE provider = ? AND event_id = ? AND outcome = 'RECEIVED'`,
       ).bind(payment.order_id, payment.id, transactionId,
@@ -1288,7 +1387,8 @@ async function processWebhookEvent(
          WHERE EXISTS (
            SELECT 1 FROM orders o
            JOIN payments p ON p.order_id = o.id
-           WHERE o.id = ? AND o.status = 'PAID' AND p.id = ?
+           WHERE o.id = ? AND o.is_test_order = 1
+             AND o.status = 'PAID' AND p.id = ?
              AND p.status = 'SUCCEEDED' AND p.provider_payment_id = ?
              AND p.amount_minor = o.total_minor AND p.currency = o.currency
              AND ${verifiedSettlementEvidence("p", "o")}
@@ -1328,7 +1428,11 @@ async function processWebhookEvent(
         ? "Provider source transaction is already associated with another payment"
         : "Settlement evidence could not be verified and associated with this payment",
       payment,
-      { actualAmountMinor: transaction.amountMinor, preserveOutcome: true },
+      {
+        actualAmountMinor: transaction.amountMinor,
+        paymentReference: transaction.paymentReference,
+        preserveExistingEvidence: true,
+      },
     );
   }
 }
@@ -1359,7 +1463,8 @@ async function reviewWebhookCollision(
     payment ?? undefined,
     {
       actualAmountMinor: transaction?.amountMinor,
-      preserveOutcome: true,
+      paymentReference: transaction?.paymentReference,
+      preserveExistingEvidence: true,
     },
   );
 }
@@ -1377,6 +1482,7 @@ export async function recoverPendingSePayWebhookEvents(
   const events = await env.DB.prepare(
     `SELECT event_id, raw_payload FROM payment_webhook_events
      WHERE provider = ? AND outcome = 'RECEIVED'
+       AND COALESCE(TRIM(review_reason), '') = ''
      ORDER BY received_at LIMIT ?`,
   ).bind(SEPAY_PROVIDER, limit).all<{ event_id: string; raw_payload: string }>();
   for (const event of events.results) {
@@ -1391,7 +1497,8 @@ export async function recoverPendingSePayWebhookEvents(
   }
   const pending = await env.DB.prepare(
     `SELECT COUNT(*) AS count FROM payment_webhook_events
-     WHERE provider = ? AND outcome = 'RECEIVED'`,
+     WHERE provider = ? AND outcome = 'RECEIVED'
+       AND COALESCE(TRIM(review_reason), '') = ''`,
   ).bind(SEPAY_PROVIDER).first<{ count: number }>();
   return { attempted: events.results.length, pending: Number(pending?.count ?? 0) };
 }
@@ -1399,7 +1506,6 @@ export async function recoverPendingSePayWebhookEvents(
 async function persistAndProcessWebhook(
   env: Env,
   parsed: Awaited<ReturnType<typeof sepayPaymentProvider.parseWebhook>>,
-  rawBody: Uint8Array,
   payloadHash: string,
 ): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -1411,7 +1517,7 @@ async function persistAndProcessWebhook(
          ) VALUES (?, ?, ?, ?, ?, 'RECEIVED', ?, NULL, ?, ?)
          ON CONFLICT(provider, event_id) DO NOTHING`,
       ).bind(safeId(), SEPAY_PROVIDER, parsed.eventId, payloadHash, nowIso(),
-        new TextDecoder().decode(rawBody), parsed.transactionId,
+        JSON.stringify(parsed.payload ?? {}), parsed.transactionId,
         typeof parsed.payload?.transferAmount === "number" &&
             Number.isSafeInteger(parsed.payload.transferAmount)
           ? parsed.payload.transferAmount
@@ -1479,7 +1585,7 @@ async function handleSepayWebhook(
     return apiError(requestId, 400, "INVALID_ENCODING", "Webhook payload must be valid UTF-8");
   }
   const payloadHash = await sha256(rawBody);
-  await persistAndProcessWebhook(env, parsed, rawBody, payloadHash);
+  await persistAndProcessWebhook(env, parsed, payloadHash);
   return jsonResponse({ success: true }, 200, requestId);
 }
 
@@ -1495,6 +1601,7 @@ export async function handlePaymentRoutes(
       {
         ...publicProductCatalog({ catalogEnabled: isStandardPricingEnabled(env) }),
         checkout_enabled: orderCreationAvailable(env),
+        test_mode: resolvePaymentEnvironmentPolicy(env).testDataOnly,
       },
       200,
       requestId,

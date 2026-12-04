@@ -1,6 +1,6 @@
 # Crushify Product & System Architecture
 
-**Status:** architecture migration in progress. Cloudflare Worker/D1/R2 remains available as the rollback runtime. A Vercel Node Functions adapter reuses the shared API router and Turso/Cloudinary adapters; local tests use isolated Turso and in-memory storage. Local synthetic orders, SePay HMAC webhook verification, and paid-order-gated publication/delivery are implemented; source also supports a separately gated Vercel Preview customer flow. Production checkout and publication mutations remain disabled. No provider account, remote database, host, or payment has been used.
+**Status:** architecture migration in progress. Cloudflare Worker/D1/R2 remains available as a compatibility runtime. A Vercel Node Functions adapter reuses the shared API router and Turso adapter; Cloudinary is optional for the customer flow and separately gated in Preview and for enabled uploads. Local synthetic flows and a gated Production TEST-only order/webhook/fulfillment/publication path are implemented; only immutable, allowlisted test orders are eligible. Production database/schema/ledger, credentials, SePay Sandbox, and deployment remain unverified. Live payment and real customer fulfillment are not enabled.
 **Audit basis:** repository contents and local browser checks on 2026-11-05.
 **Decision boundary:** SePay is only wired for local `mock`/Test mode behavior. This design does not set production prices or claim legal/compliance approval.
 
@@ -15,9 +15,9 @@ Both use the same customer identity, design/assets, order/payment ledger, and pu
 
 ## 2. Audited starting point
 
-The repository has five standalone templates and a Cloudflare Worker/D1/R2 compatibility runtime. A provider-neutral database contract, D1 adapter, Turso/libSQL adapter and checksum-verified transactional migration CLI share the existing SQLite migrations. The Vercel catch-all Node Function reuses the HTTP router and is integration-tested with a local Turso file and mock storage; no Vercel deployment or remote Turso database has been connected. Vercel Cron is the sole configured publication lifecycle scheduler; its daily schedule and Production-only authenticated route are code-tested but no deployment or invocation is verified. Cloudflare `scheduled()` maintenance code remains for rollback, with both Wrangler cron triggers disabled. R2/Cloudinary adapters exist, but Cloudinary is tested only with mocked HTTP. The approved standard catalog and prices are available in source and the public catalog API. Local-only orders, SePay HMAC webhook verification, five-template schema/recipient adapters and paid-order-gated publication are implemented for synthetic tests; Production payments, fulfillment, production entitlement and deployed publication service remain unavailable.
+The repository has five standalone templates and a Cloudflare Worker/D1/R2 compatibility runtime. A provider-neutral database contract, D1 adapter, Turso/libSQL adapter and checksum-verified transactional migration CLI share the existing SQLite migrations. The Vercel catch-all Node Function reuses the HTTP router and is integration-tested with a local Turso file and mock storage; no Vercel deployment or remote Turso database has been connected. Vercel Cron is the sole configured publication lifecycle scheduler; its daily schedule and Production-only authenticated route are code-tested but no deployment or invocation is verified. Cloudflare `scheduled()` maintenance code remains for compatibility, with both Wrangler cron triggers disabled. R2/Cloudinary adapters exist, but Cloudinary is tested only with mocked HTTP. The approved standard catalog and prices are available in source and the public catalog API. Local synthetic orders, SePay HMAC webhook verification, five-template schema/recipient adapters and paid-order-gated publication are implemented; Production TEST can process only allowlisted test orders when its dedicated gate and database configuration validate. Remote migration state, provider setup, deployment, Live payments, and real customer fulfillment remain unavailable or unverified.
 
-The homepage shows the approved standard policy: 59,000 VND including the first hosting month, 10,000 VND per additional month, and 199,000 VND for Lifetime. Card and customization links navigate to their standalone templates; each card also offers a preview dialog whose primary action opens the real template. The homepage does not create an order or start checkout. Production checkout is disabled; Preview checkout requires the isolated, explicit Test-mode customer-flow gate. The previous integration findings are recorded in [PRODUCT-INTEGRATION-AUDIT.md](../PRODUCT-INTEGRATION-AUDIT.md).
+The homepage shows the approved standard policy: 59,000 VND including the first hosting month, 10,000 VND per additional month, and 199,000 VND for Lifetime. Card and customization links navigate to their standalone templates; each card also offers a preview dialog whose primary action opens the real template. The homepage does not create an order or start checkout. Production checkout remains disabled by default and can enable only the allowlisted TEST-only path; Preview checkout requires its separate isolated gate. The previous integration findings are recorded in [PRODUCT-INTEGRATION-AUDIT.md](../PRODUCT-INTEGRATION-AUDIT.md).
 
 ## 3. Target topology
 
@@ -26,17 +26,18 @@ Browser (current HTML/CSS/JavaScript + template-specific renderers)
    ├── static GET ───────────────> Vercel Development / Netlify candidate
    └── /api/v1/* ────────────────> shared application services
                                       ├── database adapter ──> Turso/libSQL
-                                      ├── storage adapter ───> Cloudinary
+                                      ├── storage adapter ───> R2 or gated Cloudinary
                                       ├── payment adapter ────> SePay
                                       └── email adapter
 
-SePay Test mode webhook ─ signed event ─> local-only API route
-Admin (MFA/role protected) ───────> future admin API
+SePay Test mode webhook ─ signed event ─> explicitly gated local/Preview API route
+Admin (magic-link session + exact-email allowlist) ───────> current application admin API
+MFA, external identity provider and application roles ───────────────> future hardening
 
 Rollback path: Cloudflare Worker ──> D1 + R2
 ```
 
-The Vercel HTTP adapter and Turso/Cloudinary runtime wiring are implemented locally; the Cloudflare Worker/D1/R2 adapter remains available. SePay Live, Netlify, production payment configuration and deployment remain unimplemented. Do not point new code at customer data until an explicit, verified database and binary data migration plan exists.
+The Vercel HTTP adapter and Turso runtime wiring are implemented locally; Cloudinary and the Preview upload gate are separately opt-in and require staging credentials. The Cloudflare Worker/D1/R2 adapter remains available. SePay Live, Netlify, production payment configuration and deployment remain unimplemented. Do not point new code at customer data until an explicit, verified database and binary data migration plan exists.
 
 ### Runtime boundaries
 
@@ -44,8 +45,8 @@ The Vercel HTTP adapter and Turso/Cloudinary runtime wiring are implemented loca
 - Use Cloudflare Workers Static Assets or Vercel static hosting for the homepage, template source files, and versioned assets. Static assets are not a per-customer HTML publishing database.
 - Route `/api/v1/*`, authenticated previews, local-only payment webhooks, and the current `/p/{slug}` publication shell through the selected server-side API adapter. Keep public static routes cacheable independently of API responses. The publication shell and lifecycle have only been verified locally.
 - Use the database contract for metadata and state transitions only. Turso/libSQL uses the existing SQLite migrations; never put image bytes/base64 in the database.
-- Keep original and draft media private in the selected storage adapter. Cloudinary signed authenticated uploads use server-side secrets; no upload signature or Cloudinary secret is exposed to clients.
-- A published gift uses a high-entropy slug, e.g. `/g/<random-token>`. The public renderer resolves a published design version and its pinned template version. Do not expose a draft or an enumerable D1 ID.
+- Keep original and draft media private in the selected storage adapter. In Preview, Cloudinary uploads are enabled only when `PREVIEW_ASSET_UPLOADS_ENABLED=true`, the customer-flow gate is complete and dedicated staging Cloudinary configuration validates; unset or false uploads keep no-media checkout independent of Cloudinary.
+- A published gift uses the supported public route `/p/{slug}`. The public renderer resolves a published design version and its pinned template version from the publication API. Do not expose a draft or an enumerable D1 ID.
 
 ### Environments
 

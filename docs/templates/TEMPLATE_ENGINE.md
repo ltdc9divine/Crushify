@@ -1,6 +1,6 @@
 # Shared Template Engine
 
-**Status:** all five publication validators, recipient payload adapters, shared customer editor controls, server-backed draft/preview adapters, and publication bootstrap are wired. Local synthetic flows are tested; the source also has a separately gated Vercel Preview path. Production checkout and publication mutations remain disabled. The shared catalog exposes all five standard designs and approved prices; checkout authorization is disabled in Production and by default in Preview.
+**Status:** all five publication validators, recipient payload adapters, shared customer editor controls, server-backed draft/preview adapters, and publication bootstrap are wired. Local synthetic flows are tested; source has separately gated Preview and Production TEST-only paths. Production checkout/publication remain disabled by default and permit only allowlisted, immutable test orders under the dedicated Production gate. Remote configuration and deployment are unverified.
 **Goal:** share services/data lifecycle while keeping five distinct visual experiences.
 
 ## 1. Current state and gaps
@@ -9,13 +9,13 @@ The gallery links to five independent HTML applications; some CSS/JS are inline 
 
 | Template ID (canonical proposal) | Existing app and current behavior | Commerce adapter work |
 |---|---|---|
-| `our-universe` | 3D universe editor and existing local interactions. The local Worker supports email-link authentication, D1 draft restore/save, revision checks, private image upload/read/delete, and bearer-token preview. | Schema-v1 validation, safe publication data, media consent, customer checkout entry point and recipient hydration. Three.js r128 is loaded from cdnjs with a jsDelivr fallback. |
-| `love-letter` | 3D envelope, letter editor, recipient preview and local photo selection. | Schema-v2 draft save/restore, private photo upload and bearer-token preview through the shared customer tools; schema-v1 drafts remain readable. Three.js r128 is loaded from cdnjs; no scene fallback on CDN/WebGL failure. |
-| `our-memories` | Album/chapters editor, local image selection and 2D fallback. | Schema-v1 draft save/restore, chapter photo upload and bearer-token preview through the shared customer tools. CDN dependency (Three.js); fallback vendor path is absent, though CDN paths are tried. |
-| `say-yes` | Proposal editor, YES/NO interactions, local image selection and 2D fallback. | Schema-v1 draft save/restore, photo upload and bearer-token preview through the shared customer tools. Three.js CDN fallback includes a vendor path not present in the repository. |
+| `our-universe` | 3D universe editor and existing local interactions, with a Canvas 2D fallback. The local Worker supports email-link authentication, D1 draft restore/save, revision checks, private image upload/read/delete, and bearer-token preview. | Schema-v1 validation, safe publication data, media consent, customer checkout entry point and recipient hydration. Three.js r128 is loaded from cdnjs with a jsDelivr fallback; both CDN sources use SRI. |
+| `love-letter` | 3D envelope, letter editor, recipient preview and local photo selection, with a usable editor fallback when Three.js or WebGL is unavailable. | Schema-v2 draft save/restore, private photo upload and bearer-token preview through the shared customer tools; schema-v1 drafts remain readable. Three.js r128 is loaded from cdnjs then jsDelivr with SRI. |
+| `our-memories` | Album/chapters editor, local image selection and 2D fallback. | Schema-v1 draft save/restore, chapter photo upload and bearer-token preview through the shared customer tools. Three.js r128 is loaded from cdnjs then jsDelivr with SRI; the 2D fallback runs if both fail or WebGL initialization fails. |
+| `say-yes` | Proposal editor, YES/NO interactions, local image selection and 2D fallback. | Schema-v1 draft save/restore, photo upload and bearer-token preview through the shared customer tools. Three.js r128 is loaded from cdnjs then jsDelivr with SRI; the 2D fallback runs if both fail or WebGL initialization fails. |
 | `distance-means-nothing` | Names, dates, time-zone clocks/countdown/distance editor and 3D/2D scene; no image upload. | Schema-v1 draft save/restore and bearer-token preview through the shared customer tools. Existing hash-based sharing remains separate. Three.js 0.160.0, addon modules and fonts depend on external CDN/import-map hosts. |
 
-The registry validates and converts recipient data for all five templates, and each template's own page loads the published payload through the shared bootstrap without merging its CSS, JavaScript, or 3D scene. Shared server-backed editing, authentication, preview and checkout navigation exist for all five in source. The approved standard price is 59,000 VND including the first month, plus 10,000 VND per additional month, or 199,000 VND Lifetime. Production checkout is disabled; Preview checkout is disabled by default and requires the complete explicit isolation gate. Browser checks establish local behavior, not production-scale reliability, physical-device behavior, CDN-failure resilience, or commercial readiness. No template uses webcam/camera capture.
+The registry validates and converts recipient data for all five templates, and each template's own page loads the published payload through the shared bootstrap without merging its CSS, JavaScript, or 3D scene. Shared server-backed editing, authentication, preview and checkout navigation exist for all five in source. The approved standard price is 59,000 VND including the first month, plus 10,000 VND per additional month, or 199,000 VND Lifetime. Production checkout is disabled by default and permits only allowlisted TEST orders through its dedicated gate; Preview checkout is disabled by default and requires its separate isolation gate. Browser checks establish local behavior, not production-scale reliability, physical-device behavior, CDN-failure resilience, or commercial readiness. No template uses webcam/camera capture.
 
 ## 2. Per-template manifest contract
 
@@ -69,7 +69,7 @@ interface PublishingService {
 }
 ```
 
-API contracts in [API_SPECIFICATION.md](API_SPECIFICATION.md) are authoritative. All five template pages have editor adapters in source: Our Universe uses its own API client, while the other four register with `shared/customer-editor.js` for draft save/reload, private preview, and checkout navigation. Photo-capable templates serialize media through the shared asset APIs. These are local/source capabilities; deployed customer flows and production checkout/publication remain unverified or gated.
+API contracts in [API_SPECIFICATION.md](../API_SPECIFICATION.md) are authoritative. All five template pages have editor adapters in source: Our Universe uses its own API client, while the other four register with `shared/customer-editor.js` for draft save/reload, private preview, and checkout navigation. Photo-capable templates serialize media through the shared asset APIs. These are local/source capabilities; deployed customer flows and production checkout/publication remain unverified or gated.
 
 ## 4. Schema validation and compatibility
 

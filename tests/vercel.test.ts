@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createServer, type AddressInfo, type IncomingMessage } from "node:http";
 import { PassThrough } from "node:stream";
 import { createClient } from "@libsql/client";
@@ -16,6 +16,7 @@ import {
 } from "../src/database/migrations.ts";
 import { TursoDatabaseAdapter } from "../src/database/turso.ts";
 import { connectDatabaseFromEnvironment } from "../src/database/provider.ts";
+import { CRUSHIFY_PRODUCTION_TURSO_HOSTNAME } from "../src/database/turso-identity.ts";
 import type { Database, DatabaseStatement } from "../src/database.ts";
 import type { Storage } from "../src/storage.ts";
 import { MemoryStorageAdapter } from "../src/storage/mock.ts";
@@ -30,6 +31,22 @@ import {
 import nodeHandler, { readVercelRequestBody } from "../api/[...path].ts";
 import { runDatabaseContract } from "./database-contract.mjs";
 import { runPaymentContract } from "./payment-contract.mjs";
+
+const productionTursoUrl = `libsql://${CRUSHIFY_PRODUCTION_TURSO_HOSTNAME}`;
+
+function preflight(
+  handler: (request: Request) => Promise<Response>,
+  origin: string,
+): Promise<Response> {
+  return handler(new Request(`${origin}/api/v1/nonexistent`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: origin,
+      "Access-Control-Request-Method": "GET",
+      "Access-Control-Request-Headers": "content-type",
+    },
+  }));
+}
 
 async function loadMigrations(): Promise<SqlMigration[]> {
   const directory = join(process.cwd(), "migrations");
@@ -150,7 +167,7 @@ describe("Vercel database environment selection", () => {
   it("rejects the explicitly allowlisted Preview hostname in Production", () => {
     const production = {
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "libsql://crushify-production-test-org.turso.io",
+      TURSO_DATABASE_URL: productionTursoUrl,
       TURSO_AUTH_TOKEN: "synthetic-production-token",
       STORAGE_PROVIDER: "mock",
       ENVIRONMENT: "production",
@@ -163,10 +180,49 @@ describe("Vercel database environment selection", () => {
     }), null);
   });
 
+  it("accepts only a dedicated, allowlisted Production SePay TEST configuration", async () => {
+    const productionTest = {
+      DATABASE_PROVIDER: "turso",
+      TURSO_DATABASE_URL: productionTursoUrl,
+      TURSO_AUTH_TOKEN: "synthetic-production-token",
+      ENVIRONMENT: "production",
+      VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "crushify.test",
+      PRODUCTION_TEST_MODE_ENABLED: "true",
+      PRODUCTION_TEST_ALLOWED_EMAILS: "owner@example.test",
+      PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET: "t".repeat(64),
+      PRODUCTION_TEST_SEPAY_BANK_CODE: "MB",
+      PRODUCTION_TEST_SEPAY_BANK_ACCOUNT: "1234567890",
+    };
+    assert.equal(validateVercelEnvironment(productionTest), null);
+    assert.notEqual(validateVercelEnvironment({
+      ...productionTest,
+      PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET: undefined,
+    }), null);
+    assert.notEqual(validateVercelEnvironment({
+      ...productionTest,
+      PRODUCTION_TEST_ALLOWED_EMAILS: "owner@example.test,owner@example.test",
+    }), null);
+
+    let databaseConnections = 0;
+    const handler = createVercelApiHandler(productionTest, {
+      async connectDatabase() {
+        databaseConnections++;
+        throw new Error("public catalog must not connect to a database");
+      },
+    });
+    const response = await handler(new Request("https://crushify.test/api/v1/catalog"));
+    assert.equal(response.status, 200);
+    const catalog = await response.json() as { checkout_enabled: boolean; test_mode: boolean };
+    assert.equal(catalog.checkout_enabled, true);
+    assert.equal(catalog.test_mode, true);
+    assert.equal(databaseConnections, 0);
+  });
+
   it("rejects a Production hostname in Preview", () => {
     assert.equal(resolveVercelDatabaseConfiguration({
       ...previewEnvironment,
-      TURSO_STAGING_DATABASE_URL: "libsql://crushify-production-test-org.turso.io",
+      TURSO_STAGING_DATABASE_URL: productionTursoUrl,
     }), null);
   });
 
@@ -222,7 +278,7 @@ describe("Vercel database environment selection", () => {
       });
 
       for (const override of [
-        { TURSO_DATABASE_URL: "libsql://production.turso.io" },
+        { TURSO_DATABASE_URL: productionTursoUrl },
         { MAIL_API_KEY: "synthetic-production-mail-key" },
         { PAYMENT_MODE: "sepay-test" },
         { PREVIEW_AUTH_ALLOWED_EMAILS: "" },
@@ -334,9 +390,18 @@ describe("Vercel database environment selection", () => {
       }), null);
     });
 
-    it("maps Preview manual transfer settings into the runtime checkout capability", async () => {
+    it("serves the public catalog without provider connections and gates checkout on database configuration", async () => {
       const manualPreview = {
         ...enabledPreview,
+        DATABASE_PROVIDER: undefined,
+        TURSO_STAGING_DATABASE_URL: undefined,
+        TURSO_STAGING_AUTH_TOKEN: undefined,
+        STORAGE_PROVIDER: undefined,
+        CLOUDINARY_STAGING_CLOUD_NAME: undefined,
+        CLOUDINARY_STAGING_API_KEY: undefined,
+        CLOUDINARY_STAGING_API_SECRET: undefined,
+        CLOUDINARY_PRODUCTION_CLOUD_NAME: undefined,
+        PREVIEW_ASSET_UPLOADS_ENABLED: "false",
         PREVIEW_PAYMENT_MODE: "manual-bank-transfer",
         PREVIEW_SEPAY_WEBHOOK_SECRET: undefined,
         PREVIEW_SEPAY_BANK_CODE: undefined,
@@ -346,25 +411,79 @@ describe("Vercel database environment selection", () => {
         PREVIEW_MANUAL_BANK_ACCOUNT: "1234567890",
         PREVIEW_MANUAL_ACCOUNT_NAME: "Crushify Preview",
       };
-      const database: Database = {
-        prepare() {
-          throw new Error("public catalog must not query the database");
-        },
-        async batch() {
-          throw new Error("public catalog must not query the database");
-        },
-      };
+      let databaseConnections = 0;
+      let storageCreations = 0;
       const handler = createVercelApiHandler(manualPreview, {
         async connectDatabase() {
-          return { database, close: () => undefined };
+          databaseConnections++;
+          throw new Error("public catalog must not connect to the database");
         },
-        createCloudinaryStorage: () => new MemoryStorageAdapter(),
+        createCloudinaryStorage() {
+          storageCreations++;
+          throw new Error("public catalog must not create storage");
+        },
       });
       const response = await handler(new Request(
         "https://preview-guest-mode.crushify.test/api/v1/catalog",
       ));
       assert.equal(response.status, 200);
-      assert.equal((await response.json() as { checkout_enabled: boolean }).checkout_enabled, true);
+      assert.equal((await response.json() as { checkout_enabled: boolean }).checkout_enabled, false);
+      assert.equal(databaseConnections, 0);
+      assert.equal(storageCreations, 0);
+
+      const configuredPreviewHandler = createVercelApiHandler(enabledPreview, {
+        async connectDatabase() {
+          databaseConnections++;
+          throw new Error("public catalog must not connect to the database");
+        },
+        createCloudinaryStorage() {
+          storageCreations++;
+          throw new Error("public catalog must not create storage");
+        },
+      });
+      const configuredPreviewResponse = await configuredPreviewHandler(new Request(
+        "https://preview-guest-mode.crushify.test/api/v1/catalog",
+      ));
+      assert.equal(configuredPreviewResponse.status, 200);
+      assert.equal(
+        (await configuredPreviewResponse.json() as { checkout_enabled: boolean }).checkout_enabled,
+        true,
+      );
+      assert.equal(databaseConnections, 0);
+      assert.equal(storageCreations, 0);
+
+      const productionHandler = createVercelApiHandler({
+        VERCEL_ENV: "production",
+        ENVIRONMENT: "production",
+        VERCEL_PROJECT_PRODUCTION_URL: "crushify.test",
+        DATABASE_PROVIDER: "turso",
+        TURSO_DATABASE_URL: productionTursoUrl,
+        TURSO_AUTH_TOKEN: "synthetic-production-token",
+      }, {
+        async connectDatabase() {
+          databaseConnections++;
+          throw new Error("public catalog must not connect to the database");
+        },
+        createCloudinaryStorage() {
+          storageCreations++;
+          throw new Error("public catalog must not create storage");
+        },
+      });
+      const productionResponse = await productionHandler(new Request(
+        "https://crushify.test/api/v1/catalog",
+      ));
+      assert.equal(productionResponse.status, 200);
+      assert.equal((await productionResponse.json() as { checkout_enabled: boolean }).checkout_enabled, false);
+      assert.equal(databaseConnections, 0);
+      assert.equal(storageCreations, 0);
+      assert.equal(resolveVercelDatabaseConfiguration({
+        VERCEL_ENV: "production",
+        ENVIRONMENT: "production",
+        VERCEL_PROJECT_PRODUCTION_URL: "crushify.test",
+        DATABASE_PROVIDER: "turso",
+        TURSO_DATABASE_URL: productionTursoUrl,
+        TURSO_AUTH_TOKEN: "synthetic-production-token",
+      })?.TURSO_DATABASE_URL, productionTursoUrl);
     });
 
     it("accepts a complete dedicated Preview Resend mode and rejects incomplete or cross-scoped mail", () => {
@@ -454,11 +573,11 @@ describe("Vercel database environment selection", () => {
       {
         TURSO_STAGING_DATABASE_URL: undefined,
         TURSO_STAGING_AUTH_TOKEN: undefined,
-        TURSO_DATABASE_URL: "libsql://crushify-production.turso.io",
+        TURSO_DATABASE_URL: productionTursoUrl,
         TURSO_AUTH_TOKEN: "synthetic-production-token",
       },
       {
-        TURSO_DATABASE_URL: "libsql://crushify-production.turso.io",
+        TURSO_DATABASE_URL: productionTursoUrl,
         TURSO_AUTH_TOKEN: "synthetic-production-token",
       },
       { TURSO_STAGING_DATABASE_URL: "not-a-turso-url" },
@@ -472,10 +591,14 @@ describe("Vercel database environment selection", () => {
     }
   });
 
-  it("selects only generic Production credentials in Production and rejects staging identities", () => {
+  it("requires the exact Production Turso hostname and rejects other identities", () => {
+    assert.equal(
+      CRUSHIFY_PRODUCTION_TURSO_HOSTNAME,
+      "crushify-production-ltdc9divine.aws-ap-southeast-1.turso.io",
+    );
     const production = {
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "libsql://crushify-production-test-org.turso.io",
+      TURSO_DATABASE_URL: productionTursoUrl,
       TURSO_AUTH_TOKEN: "synthetic-production-token",
       STORAGE_PROVIDER: "mock",
       ENVIRONMENT: "production",
@@ -497,10 +620,41 @@ describe("Vercel database environment selection", () => {
       ...production,
       TURSO_DATABASE_URL: undefined,
     }), null);
-    assert.equal(resolveVercelDatabaseConfiguration({
-      ...production,
-      TURSO_DATABASE_URL: "libsql://crushify-staging-test-org.turso.io",
-    }), null);
+    for (const hostname of [
+      "crushify-staging-test-org.turso.io",
+      "crushify-preview-crushify.aws-ap-southeast-1.turso.io",
+      "crushify-production-other-org.turso.io",
+      "other-database.turso.io",
+    ]) {
+      assert.equal(resolveVercelDatabaseConfiguration({
+        ...production,
+        TURSO_DATABASE_URL: `libsql://${hostname}`,
+      }), null, `unexpected Production hostname accepted: ${hostname}`);
+    }
+  });
+
+  it("fails closed before opening a non-canonical Production database", async () => {
+    let connections = 0;
+    const handler = createVercelApiHandler({
+      DATABASE_PROVIDER: "turso",
+      TURSO_DATABASE_URL: "libsql://crushify-production-other-org.turso.io",
+      TURSO_AUTH_TOKEN: "synthetic-production-token",
+      ENVIRONMENT: "production",
+      VERCEL_ENV: "production",
+      APP_ORIGIN: "https://crushify.test",
+      VERCEL_PROJECT_PRODUCTION_URL: "crushify.test",
+    }, {
+      async connectDatabase() {
+        connections++;
+        throw new Error("Unpinned Production database must not be opened");
+      },
+    });
+
+    const response = await handler(new Request("https://crushify.test/api/v1/nonexistent"));
+    assert.equal(response.status, 500);
+    assert.equal((await response.json() as { error: { code: string } }).error.code,
+      "DATABASE_CONFIGURATION_ERROR");
+    assert.equal(connections, 0);
   });
 
   it("keeps local Vercel development on an explicit file database", () => {
@@ -840,7 +994,7 @@ describe("Vercel API runtime adapter", () => {
 
     const production = createVercelApiHandler({
       ...local,
-      TURSO_DATABASE_URL: "https://production.invalid",
+      TURSO_DATABASE_URL: productionTursoUrl,
       TURSO_AUTH_TOKEN: "synthetic-test-only",
       STORAGE_PROVIDER: "cloudinary",
       CLOUDINARY_CLOUD_NAME: "production-cloud",
@@ -912,7 +1066,7 @@ describe("Vercel API runtime adapter", () => {
 
     const productionDatabaseInPreview = createVercelApiHandler({
       DATABASE_PROVIDER: "turso",
-      TURSO_STAGING_DATABASE_URL: "libsql://crushify-production.turso.io",
+      TURSO_STAGING_DATABASE_URL: productionTursoUrl,
       TURSO_STAGING_AUTH_TOKEN: "synthetic-test-only",
       STORAGE_PROVIDER: "mock",
       ENVIRONMENT: "staging",
@@ -1038,7 +1192,7 @@ describe("Vercel API runtime adapter", () => {
 
     const stagingCloudInProduction = createVercelApiHandler({
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "https://production.invalid",
+      TURSO_DATABASE_URL: productionTursoUrl,
       TURSO_AUTH_TOKEN: "synthetic-test-only",
       STORAGE_PROVIDER: "cloudinary",
       CLOUDINARY_CLOUD_NAME: "hgtcizux",
@@ -1162,7 +1316,7 @@ describe("Vercel API runtime adapter", () => {
     const productionHost = "crushify-n3l98mrkf-ltdc9divine-5816s-projects.vercel.app";
     const validHandler = createVercelApiHandler({
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "https://example.turso.io",
+      TURSO_DATABASE_URL: productionTursoUrl,
       TURSO_AUTH_TOKEN: "secret-token",
       STORAGE_PROVIDER: "cloudinary",
       CLOUDINARY_CLOUD_NAME: "production-cloud",
@@ -1172,13 +1326,12 @@ describe("Vercel API runtime adapter", () => {
       VERCEL_ENV: "production",
       VERCEL_PROJECT_PRODUCTION_URL: productionHost,
     });
-    const validResponse = await validHandler(new Request(`https://${productionHost}/api/v1/customers/me`));
-    assert.notEqual(validResponse.status, 500);
-    assert.equal((await validResponse.text()).includes("RUNTIME_CONFIGURATION_ERROR"), false);
+    const validResponse = await preflight(validHandler, `https://${productionHost}`);
+    assert.equal(validResponse.status, 204);
 
     const mismatchedHandler = createVercelApiHandler({
       DATABASE_PROVIDER: "turso",
-      TURSO_DATABASE_URL: "https://example.turso.io",
+      TURSO_DATABASE_URL: productionTursoUrl,
       TURSO_AUTH_TOKEN: "secret-token",
       STORAGE_PROVIDER: "cloudinary",
       CLOUDINARY_CLOUD_NAME: "production-cloud",
@@ -1188,9 +1341,7 @@ describe("Vercel API runtime adapter", () => {
       VERCEL_ENV: "production",
       VERCEL_PROJECT_PRODUCTION_URL: productionHost,
     });
-    const mismatchedResponse = await mismatchedHandler(
-      new Request("https://attacker.example/api/v1/customers/me"),
-    );
+    const mismatchedResponse = await preflight(mismatchedHandler, "https://attacker.example");
     assert.equal(mismatchedResponse.status, 500);
     assert.equal((await mismatchedResponse.text()).includes("RUNTIME_CONFIGURATION_ERROR"), true);
   });
@@ -1238,7 +1389,7 @@ describe("Vercel API runtime adapter", () => {
     try {
       const migrations = await loadMigrations();
       assert.deepEqual(await applyMigrations(migrationClient, migrations),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       await verifyMigrationSchema(migrationClient, migrations);
       await migrationClient.execute("CREATE TABLE staging_schema_unexpected (id TEXT PRIMARY KEY)");
       await assert.rejects(
@@ -1467,8 +1618,9 @@ describe("Vercel API runtime adapter", () => {
           },
           async inspectWebhookEvent(transactionId: string) {
             const result = await migrationClient.execute({
-              sql: `SELECT outcome, review_reason, processing_attempts, provider_transaction_id,
-                    order_reference, expected_amount_minor, actual_amount_minor
+              sql: `SELECT event_id, outcome, review_reason, payload_hash, raw_payload, processed_at,
+                    processing_attempts, provider_transaction_id, order_reference,
+                    expected_amount_minor, actual_amount_minor
                 FROM payment_webhook_events WHERE provider = 'SEPAY' AND event_id = ?`,
               args: [transactionId],
             });
@@ -2245,7 +2397,7 @@ describe("Vercel API runtime adapter", () => {
 
     try {
       assert.deepEqual(await applyMigrations(migrationClient, await loadMigrations()),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       process.env.DATABASE_PROVIDER = "turso";
       process.env.TURSO_DATABASE_URL = databaseUrl;
       process.env.TURSO_AUTH_TOKEN = "";
@@ -2398,6 +2550,426 @@ describe("Vercel API runtime adapter", () => {
       assert.equal(JSON.stringify(logged).includes("secret-must-not-leak"), false);
     } finally {
       console.error = originalError;
+    }
+  });
+
+  it("completes an isolated Production TEST order through verified fulfillment and publication", async () => {
+    const client = createClient({ url: "file::memory:", intMode: "number" });
+    const database = new TursoDatabaseAdapter(client);
+    const now = new Date().toISOString();
+    const customerId = randomBytes(16).toString("hex");
+    const designId = crypto.randomUUID();
+    const sessionToken = randomBytes(32).toString("hex");
+    const csrfToken = randomBytes(32).toString("hex");
+    const email = "owner@example.test";
+    const testSecret = "synthetic-production-test-secret".padEnd(64, "t");
+    const bankAccount = "1234567890";
+    const productionTestEnvironment = {
+      DATABASE_PROVIDER: "turso",
+      TURSO_DATABASE_URL: productionTursoUrl,
+      TURSO_AUTH_TOKEN: "synthetic-production-token",
+      ENVIRONMENT: "production",
+      VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "crushify.test",
+      PRODUCTION_TEST_MODE_ENABLED: "true",
+      PRODUCTION_TEST_ALLOWED_EMAILS: email,
+      PRODUCTION_TEST_SEPAY_WEBHOOK_SECRET: testSecret,
+      PRODUCTION_TEST_SEPAY_BANK_CODE: "MB",
+      PRODUCTION_TEST_SEPAY_BANK_ACCOUNT: bankAccount,
+      PRODUCTION_TEST_SEPAY_ACCOUNT_NAME: "Crushify Test",
+      ADMIN_EMAILS: email,
+    };
+    const handler = createVercelApiHandler(productionTestEnvironment, {
+      async connectDatabase(environment) {
+        assert.equal(environment.TURSO_DATABASE_URL, productionTursoUrl);
+        assert.equal(environment.TURSO_STAGING_DATABASE_URL, undefined);
+        return { database, close: () => undefined };
+      },
+    });
+
+    try {
+      await client.execute("PRAGMA foreign_keys = ON");
+      const migrations = await loadMigrations();
+      assert.deepEqual(await applyMigrations(client, migrations),
+        migrations.map((migration) => migration.version));
+      const template = await client.execute(
+        "SELECT default_data_json FROM template_versions WHERE template_id = 'our-universe' AND schema_version = 1",
+      );
+      assert.equal(template.rows.length, 1);
+      const data = String(template.rows[0].default_data_json);
+      const validUntil = "2100-01-01T00:00:00.000Z";
+      await client.batch([
+        {
+          sql: `INSERT INTO customers (
+            id, email, email_normalized, status, email_verified_at, created_at, updated_at
+          ) VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?)`,
+          args: [customerId, email, email, now, now, now],
+        },
+        {
+          sql: `INSERT INTO designs (
+            id, customer_id, template_id, schema_version, data_json, revision, status, created_at, updated_at
+          ) VALUES (?, ?, 'our-universe', 1, ?, 1, 'DRAFT', ?, ?)`,
+          args: [designId, customerId, data, now, now],
+        },
+        {
+          sql: `INSERT INTO design_revisions (design_id, revision, data_json, created_at)
+            VALUES (?, 1, ?, ?)`,
+          args: [designId, data, now],
+        },
+        {
+          sql: `INSERT INTO customer_sessions (
+            id, customer_id, token_hash, csrf_token_hash, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?)`,
+          args: [
+            randomBytes(16).toString("hex"),
+            customerId,
+            createHash("sha256").update(sessionToken).digest("hex"),
+            createHash("sha256").update(csrfToken).digest("hex"),
+            validUntil,
+            now,
+          ],
+        },
+      ]);
+
+      const sessionCookie = `crushify_session=${sessionToken}; crushify_csrf=${csrfToken}`;
+      const api = async (path: string, method = "GET", json?: unknown, extraHeaders?: HeadersInit) => {
+        const headers = new Headers(extraHeaders);
+        headers.set("Cookie", sessionCookie);
+        if (method !== "GET") {
+          headers.set("Origin", "https://crushify.test");
+          headers.set("X-CSRF-Token", csrfToken);
+        }
+        if (json !== undefined) headers.set("Content-Type", "application/json");
+        return handler(new Request(`https://crushify.test/api/v1${path}`, {
+          method,
+          headers,
+          body: json === undefined ? undefined : JSON.stringify(json),
+        }));
+      };
+
+      const idempotencyKey = randomBytes(16).toString("hex");
+      const requestOrder = () => api("/orders", "POST", {
+        design_id: designId,
+        duration_type: "monthly",
+        hosting_months: 1,
+        asset_consents: [],
+      }, { "Idempotency-Key": idempotencyKey });
+      const checkout = await requestOrder();
+      assert.equal(checkout.status, 201, await checkout.clone().text());
+      const testOrder = await checkout.json() as {
+        order_id: string;
+        status: string;
+        total_minor: number;
+        test_mode: boolean;
+        payment: {
+          reference: string;
+          test_mode: boolean;
+          instructions: unknown;
+          qr_url: string | null;
+          test_instructions: {
+            method: string;
+            amount_minor: number;
+            currency: string;
+            reference: string;
+          } | null;
+        };
+      };
+      assert.equal(testOrder.status, "AWAITING_PAYMENT");
+      assert.equal(testOrder.test_mode, true);
+      assert.equal(testOrder.payment.test_mode, true);
+      assert.equal(testOrder.payment.instructions, null);
+      assert.equal(testOrder.payment.qr_url, null);
+      assert.deepEqual(testOrder.payment.test_instructions, {
+        method: "sepay-dashboard-simulation",
+        amount_minor: testOrder.total_minor,
+        currency: "VND",
+        reference: testOrder.payment.reference,
+      });
+      const duplicateCheckout = await requestOrder();
+      assert.equal(duplicateCheckout.status, 200);
+      assert.equal((await duplicateCheckout.json() as { order_id: string }).order_id, testOrder.order_id);
+      const orderCount = await client.execute(
+        "SELECT COUNT(*) AS count FROM orders WHERE customer_id = ?",
+        [customerId],
+      );
+      assert.equal(Number(orderCount.rows[0].count), 1);
+      const orderClassification = await client.execute(
+        "SELECT is_test_order FROM orders WHERE id = ?",
+        [testOrder.order_id],
+      );
+      assert.equal(Number(orderClassification.rows[0].is_test_order), 1);
+
+      const webhook = async (
+        eventId: string,
+        code: string,
+        secret: string,
+      ) => {
+        const body = JSON.stringify({
+          id: eventId,
+          accountNumber: bankAccount,
+          code,
+          transferType: "in",
+          transferAmount: testOrder.total_minor,
+        });
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const signature = createHmac("sha256", secret)
+          .update(`${timestamp}.${body}`)
+          .digest("hex");
+        return handler(new Request("https://crushify.test/api/v1/payments/sepay/webhook", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-SePay-Timestamp": timestamp,
+            "X-SePay-Signature": `sha256=${signature}`,
+          },
+          body,
+        }));
+      };
+
+      const ordinaryOrderId = randomBytes(16).toString("hex");
+      const ordinaryPaymentId = randomBytes(16).toString("hex");
+      const ordinaryPaymentReference = `CRP${randomBytes(8).toString("hex").toUpperCase()}`;
+      const ordinaryOrderReference = `CRF${randomBytes(8).toString("hex").toUpperCase()}`;
+      const ordinaryAmount = 50_000;
+      await client.batch([
+        {
+          sql: `INSERT INTO orders (
+            id, customer_id, order_type, status, currency, subtotal_minor, discount_minor,
+            total_minor, design_id, idempotency_key, created_at, updated_at, expires_at,
+            order_reference, design_revision, request_hash, payment_review_required
+          ) VALUES (?, ?, 'SELF_SERVICE', 'AWAITING_PAYMENT', 'VND', ?, 0, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)`,
+          args: [
+            ordinaryOrderId,
+            customerId,
+            ordinaryAmount,
+            ordinaryAmount,
+            designId,
+            randomBytes(16).toString("hex"),
+            now,
+            now,
+            validUntil,
+            ordinaryOrderReference,
+            "a".repeat(64),
+          ],
+        },
+        {
+          sql: `INSERT INTO payments (
+            id, order_id, provider, status, amount_minor, currency, idempotency_key,
+            created_at, updated_at, payment_reference, review_required
+          ) VALUES (?, ?, 'SEPAY', 'PENDING', ?, 'VND', ?, ?, ?, ?, 0)`,
+          args: [
+            ordinaryPaymentId,
+            ordinaryOrderId,
+            ordinaryAmount,
+            `ordinary:${ordinaryOrderId}`,
+            now,
+            now,
+            ordinaryPaymentReference,
+          ],
+        },
+      ]);
+      const operationsAfterOrdinaryOrder = await api("/admin/operations");
+      assert.equal(operationsAfterOrdinaryOrder.status, 200);
+      const separatedOperations = await operationsAfterOrdinaryOrder.json() as {
+        orders: Array<{ id: string; payment_environment: string }>;
+      };
+      assert.equal(
+        separatedOperations.orders.find((row) => row.id === ordinaryOrderId)?.payment_environment,
+        "NORMAL",
+      );
+      assert.equal(
+        separatedOperations.orders.find((row) => row.id === testOrder.order_id)?.payment_environment,
+        "TEST ONLY — NO REAL PAYMENT",
+      );
+      const liveSignedEvent = await webhook("live-signed-test-event", ordinaryPaymentReference,
+        "synthetic-live-only-secret".padEnd(64, "l"));
+      assert.equal(liveSignedEvent.status, 401);
+      const testEventForOrdinaryOrder = await webhook(
+        "test-event-for-ordinary-order",
+        ordinaryPaymentReference,
+        testSecret,
+      );
+      assert.equal(testEventForOrdinaryOrder.status, 200);
+      const reviewedWebhook = await client.execute(
+        `SELECT outcome, raw_payload, payload_hash, provider_transaction_id, actual_amount_minor, review_reason
+         FROM payment_webhook_events WHERE provider = 'SEPAY' AND event_id = ?`,
+        ["test-event-for-ordinary-order"],
+      );
+      assert.equal(reviewedWebhook.rows[0].outcome, "MANUAL_REVIEW");
+      assert.equal(reviewedWebhook.rows[0].raw_payload, "{}");
+      assert.match(String(reviewedWebhook.rows[0].payload_hash), /^[0-9a-f]{64}$/);
+      assert.equal(reviewedWebhook.rows[0].provider_transaction_id, "test-event-for-ordinary-order");
+      assert.equal(Number(reviewedWebhook.rows[0].actual_amount_minor), ordinaryAmount);
+      assert.match(
+        String(reviewedWebhook.rows[0].review_reason),
+        /No order matches this payment reference; payment_reference=CRP[A-F0-9]{16}/,
+      );
+      const ordinaryPayment = await client.execute(
+        `SELECT o.status AS order_status, p.status AS payment_status
+         FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.id = ?`,
+        [ordinaryOrderId],
+      );
+      assert.equal(ordinaryPayment.rows[0].order_status, "AWAITING_PAYMENT");
+      assert.equal(ordinaryPayment.rows[0].payment_status, "PENDING");
+      assert.equal(await client.execute(
+        "SELECT COUNT(*) AS count FROM fulfillment_jobs WHERE order_id = ?",
+        [ordinaryOrderId],
+      ).then((result) => Number(result.rows[0].count)), 0);
+
+      const verifiedTestEvent = await webhook("verified-test-event", testOrder.payment.reference, testSecret);
+      assert.equal(verifiedTestEvent.status, 200);
+      const duplicateWebhook = await webhook("verified-test-event", testOrder.payment.reference, testSecret);
+      assert.equal(duplicateWebhook.status, 200);
+      const settled = await client.execute(
+        `SELECT o.status AS order_status, o.is_test_order, p.status AS payment_status,
+                job.status AS fulfillment_status
+         FROM orders o JOIN payments p ON p.order_id = o.id
+         JOIN fulfillment_jobs job ON job.order_id = o.id WHERE o.id = ?`,
+        [testOrder.order_id],
+      );
+      assert.equal(settled.rows[0].order_status, "FULFILLED");
+      assert.equal(Number(settled.rows[0].is_test_order), 1);
+      assert.equal(settled.rows[0].payment_status, "SUCCEEDED");
+      assert.equal(settled.rows[0].fulfillment_status, "COMPLETED");
+      const completedWebhook = await client.execute(
+        `SELECT outcome, raw_payload, payload_hash, provider_transaction_id
+         FROM payment_webhook_events WHERE provider = 'SEPAY' AND event_id = ?`,
+        ["verified-test-event"],
+      );
+      assert.equal(completedWebhook.rows[0].outcome, "PROCESSED");
+      assert.equal(completedWebhook.rows[0].raw_payload, "{}");
+      assert.match(String(completedWebhook.rows[0].payload_hash), /^[0-9a-f]{64}$/);
+      assert.equal(completedWebhook.rows[0].provider_transaction_id, "verified-test-event");
+      const completedOrderList = await api("/orders");
+      assert.equal(completedOrderList.status, 200);
+      const completedOrders = await completedOrderList.json() as {
+        orders: Array<{ order_id: string; payment: { test_instructions: unknown } }>;
+      };
+      assert.equal(
+        completedOrders.orders.find((row) => row.order_id === testOrder.order_id)
+          ?.payment.test_instructions,
+        null,
+      );
+      const publicationCount = await client.execute(
+        "SELECT COUNT(*) AS count FROM publications WHERE order_id = ?",
+        [testOrder.order_id],
+      );
+      assert.equal(Number(publicationCount.rows[0].count), 1);
+
+      const websites = await api("/publications");
+      assert.equal(websites.status, 200);
+      const websiteList = await websites.json() as {
+        websites: Array<{ order_id: string; test_mode: boolean; publication_id: string }>;
+      };
+      const website = websiteList.websites.find((item) => item.order_id === testOrder.order_id);
+      assert.ok(website);
+      assert.equal(website.test_mode, true);
+      const currentPublication = await api(`/publications/${website.publication_id}`);
+      assert.equal(currentPublication.status, 200);
+      const publicationData = await currentPublication.json() as { status: string; url: string };
+      assert.equal(publicationData.status, "PUBLISHED");
+      assert.match(publicationData.url, /^https:\/\/crushify\.test\/p\//);
+
+      const operationsResponse = await api("/admin/operations");
+      assert.equal(operationsResponse.status, 200);
+      const operations = await operationsResponse.json() as {
+        orders: Array<{ id: string; payment_environment: string }>;
+        payments: Array<{ order_id: string; payment_environment: string }>;
+        fulfillment_jobs: Array<{ order_id: string; payment_environment: string }>;
+        publications: Array<{ order_id: string; payment_environment: string }>;
+      };
+      assert.equal(
+        operations.orders.find((row) => row.id === testOrder.order_id)?.payment_environment,
+        "TEST ONLY — NO REAL PAYMENT",
+      );
+      assert.equal(
+        operations.payments.find((row) => row.order_id === testOrder.order_id)?.payment_environment,
+        "TEST ONLY — NO REAL PAYMENT",
+      );
+      assert.equal(
+        operations.fulfillment_jobs.find((row) => row.order_id === testOrder.order_id)?.payment_environment,
+        "TEST ONLY — NO REAL PAYMENT",
+      );
+      assert.equal(
+        operations.publications.find((row) => row.order_id === testOrder.order_id)?.payment_environment,
+        "TEST ONLY — NO REAL PAYMENT",
+      );
+
+      const ordinaryFulfillmentOrderId = randomBytes(16).toString("hex");
+      const ordinaryFulfillmentPaymentId = randomBytes(16).toString("hex");
+      const ordinaryTransactionId = "synthetic-ordinary-settlement";
+      const ordinaryPayloadHash = "b".repeat(64);
+      await client.batch([
+        {
+          sql: `UPDATE orders SET status = 'PAID', paid_at = ?, updated_at = ? WHERE id = ?`,
+          args: [now, now, ordinaryOrderId],
+        },
+        {
+          sql: `UPDATE payments SET status = 'SUCCEEDED', provider_payment_id = ?,
+            succeeded_at = ?, updated_at = ? WHERE id = ?`,
+          args: [ordinaryTransactionId, now, now, ordinaryPaymentId],
+        },
+        {
+          sql: `INSERT INTO payment_webhook_events (
+            id, provider, event_id, payload_hash, received_at, processed_at, outcome,
+            raw_payload, provider_transaction_id, order_reference,
+            expected_amount_minor, actual_amount_minor
+          ) VALUES (?, 'SEPAY', ?, ?, ?, ?, 'PROCESSED', '{}', ?, ?, ?, ?)`,
+          args: [
+            randomBytes(16).toString("hex"),
+            ordinaryTransactionId,
+            ordinaryPayloadHash,
+            now,
+            now,
+            ordinaryTransactionId,
+            ordinaryOrderReference,
+            ordinaryAmount,
+            ordinaryAmount,
+          ],
+        },
+        {
+          sql: `INSERT INTO payment_settlement_evidence (
+            id, payment_id, provider, evidence_source, source_transaction_id,
+            amount_minor, currency, verified_at, payload_hash, status, created_at
+          ) VALUES (?, ?, 'SEPAY', 'SEPAY_WEBHOOK', ?, ?, 'VND', ?, ?, 'VERIFIED', ?)`,
+          args: [
+            randomBytes(16).toString("hex"),
+            ordinaryPaymentId,
+            ordinaryTransactionId,
+            ordinaryAmount,
+            now,
+            ordinaryPayloadHash,
+            now,
+          ],
+        },
+        {
+          sql: `INSERT INTO fulfillment_jobs (id, order_id, status, created_at, updated_at)
+            VALUES (?, ?, 'PENDING', ?, ?)`,
+          args: [ordinaryFulfillmentOrderId, ordinaryOrderId, now, now],
+        },
+      ]);
+      const directTestEnvironment = {
+        DB: database,
+        ENVIRONMENT: "production",
+        PRODUCTION_TEST_MODE_ENABLED: "true",
+        PRODUCTION_TEST_ALLOWED_EMAILS: email,
+        PAYMENT_MODE: "sepay-test",
+        SEPAY_WEBHOOK_SECRET: testSecret,
+        SEPAY_BANK_CODE: "MB",
+        SEPAY_BANK_ACCOUNT: bankAccount,
+      } as Parameters<typeof handleFulfillmentForOrder>[0];
+      const ordinaryFulfillment = await handleFulfillmentForOrder(
+        directTestEnvironment,
+        ordinaryOrderId,
+      );
+      assert.equal(ordinaryFulfillment.completed, false);
+      const ordinaryPublication = await client.execute(
+        "SELECT COUNT(*) AS count FROM publications WHERE order_id = ?",
+        [ordinaryOrderId],
+      );
+      assert.equal(Number(ordinaryPublication.rows[0].count), 0);
+    } finally {
+      client.close();
     }
   });
 

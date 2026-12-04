@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import {
   encodeOrderCursor,
@@ -16,11 +17,47 @@ import {
 } from "../src/payments/sepay.ts";
 import { handleApiRequest } from "../src/index.ts";
 import { createVercelApiHandler, validateVercelEnvironment } from "../src/platform/vercel.ts";
-import { resolvePaymentEnvironmentPolicy } from "../src/payments/policy.ts";
+import {
+  isTestOrderEmailAllowed,
+  resolvePaymentEnvironmentPolicy,
+} from "../src/payments/policy.ts";
 import { handleFulfillmentForOrder, recoverPendingFulfillments } from "../src/publications.ts";
 import type { Database } from "../src/database.ts";
 
 describe("SePay local-only payment safeguards", () => {
+  it("excludes reviewed received events from recovery at both selector and processor guards", async () => {
+    const source = await readFile(
+      new URL("../src/payments.ts", import.meta.url),
+      "utf8",
+    );
+    assert.match(source,
+      /WHERE provider = \? AND outcome = 'RECEIVED'\s+AND COALESCE\(TRIM\(review_reason\), ''\) = ''/);
+    assert.match(source,
+      /if \(isWebhookEventReviewed\(stored\.review_reason\)\) return;/);
+  });
+
+  it("moves hash collisions to manual review without replacing original webhook evidence", async () => {
+    const source = await readFile(
+      new URL("../src/payments.ts", import.meta.url),
+      "utf8",
+    );
+    const adminSource = await readFile(
+      new URL("../src/admin.ts", import.meta.url),
+      "utf8",
+    );
+    assert.match(source, /SET outcome = 'MANUAL_REVIEW'/);
+    assert.match(source,
+      /raw_payload = CASE WHEN \? = 1 THEN raw_payload ELSE '\{\}' END/);
+    assert.match(source,
+      /order_reference = CASE WHEN \? = 1 THEN order_reference/);
+    assert.match(source,
+      /expected_amount_minor = CASE WHEN \? = 1 THEN expected_amount_minor/);
+    assert.match(source,
+      /actual_amount_minor = CASE WHEN \? = 1 THEN actual_amount_minor/);
+    assert.match(adminSource,
+      /WHERE outcome = 'MANUAL_REVIEW' OR review_reason IS NOT NULL/);
+  });
+
   it("validates order cursors and rejects malformed cursor structures", () => {
     const createdAt = "2026-11-19T12:00:00.000Z";
     const id = "11111111-1111-4111-8111-111111111111";
@@ -91,6 +128,29 @@ describe("SePay local-only payment safeguards", () => {
     assert.match(invalidUtf8.reviewReason ?? "", /UTF-8/);
   });
 
+  it("keeps only fields required for pending recovery", async () => {
+    const body = new TextEncoder().encode(JSON.stringify({
+      id: 123,
+      accountNumber: "1234567890",
+      code: "CRP0123456789ABCDEF",
+      transferType: "in",
+      transferAmount: 50_000,
+      accountName: "Recipient Account",
+      senderAccountNumber: "0987654321",
+      description: "Sensitive transfer description",
+    }));
+
+    const parsed = await parseWebhookBody(body);
+
+    assert.deepEqual(parsed.payload, {
+      id: 123,
+      accountNumber: "1234567890",
+      code: "CRP0123456789ABCDEF",
+      transferType: "in",
+      transferAmount: 50_000,
+    });
+  });
+
   it("only generates a QR when valid sandbox bank settings are present", () => {
     assert.equal(createSePayQrUrl(undefined, undefined, 50_000, "CRF123"), null);
     const qr = createSePayQrUrl("mb", "1234567890", 50_000, "CRF A+B");
@@ -152,6 +212,7 @@ describe("SePay local-only payment safeguards", () => {
     assert.equal(production.provider, "SEPAY");
     assert.equal(production.orderCreationEnabled, false);
     assert.equal(production.sepayWebhookEnabled, false);
+    assert.equal(production.fulfillmentEnabled, false);
 
     const preview = resolvePaymentEnvironmentPolicy({
       ENVIRONMENT: "staging",
@@ -202,6 +263,47 @@ describe("SePay local-only payment safeguards", () => {
     });
     assert.equal(productionManual.orderCreationEnabled, false);
     assert.equal(productionManual.mode, null);
+    const productionTestMode = resolvePaymentEnvironmentPolicy({
+      ENVIRONMENT: "production",
+      PAYMENT_MODE: "sepay-test",
+    });
+    assert.equal(productionTestMode.mode, null);
+    assert.equal(productionTestMode.orderCreationEnabled, false);
+    assert.equal(productionTestMode.sepayWebhookEnabled, false);
+    assert.equal(productionTestMode.fulfillmentEnabled, false);
+    const enabledProductionTest = resolvePaymentEnvironmentPolicy({
+      ENVIRONMENT: "production",
+      PRODUCTION_TEST_MODE_ENABLED: "true",
+      PRODUCTION_TEST_ALLOWED_EMAILS: "owner@example.test",
+      PAYMENT_MODE: "sepay-test",
+      SEPAY_WEBHOOK_SECRET: "t".repeat(64),
+      SEPAY_BANK_CODE: "MB",
+      SEPAY_BANK_ACCOUNT: "1234567890",
+    });
+    assert.equal(enabledProductionTest.mode, "sepay-test");
+    assert.equal(enabledProductionTest.orderCreationEnabled, true);
+    assert.equal(enabledProductionTest.sepayWebhookEnabled, true);
+    assert.equal(enabledProductionTest.fulfillmentEnabled, true);
+    assert.equal(enabledProductionTest.testDataOnly, true);
+    assert.equal(isTestOrderEmailAllowed({
+      ENVIRONMENT: "production",
+      PRODUCTION_TEST_MODE_ENABLED: "true",
+      PRODUCTION_TEST_ALLOWED_EMAILS: "owner@example.test",
+    }, "OWNER@example.test"), true);
+    assert.equal(isTestOrderEmailAllowed({
+      ENVIRONMENT: "production",
+      PRODUCTION_TEST_MODE_ENABLED: "true",
+      PRODUCTION_TEST_ALLOWED_EMAILS: "owner@example.test",
+    }, "other@example.test"), false);
+    assert.equal(resolvePaymentEnvironmentPolicy({
+      ENVIRONMENT: "production",
+      PRODUCTION_TEST_MODE_ENABLED: "true",
+      PRODUCTION_TEST_ALLOWED_EMAILS: "owner@example.test",
+      PAYMENT_MODE: "sepay-test",
+      SEPAY_WEBHOOK_SECRET: "t".repeat(31),
+      SEPAY_BANK_CODE: "MB",
+      SEPAY_BANK_ACCOUNT: "1234567890",
+    }).orderCreationEnabled, false);
     assert.equal(resolvePaymentEnvironmentPolicy({
       ENVIRONMENT: "local",
       PAYMENT_MODE: "sepay-test",
@@ -245,6 +347,80 @@ describe("SePay local-only payment safeguards", () => {
     );
     assert.equal(configured.status, 200);
     assert.equal((await configured.json() as { checkout_enabled: boolean }).checkout_enabled, true);
+  });
+
+  it("keeps payment test mode enabled while database readiness disables checkout", async () => {
+    const env = {
+      DB: {
+        prepare() {
+          throw new Error("catalog must not access the database");
+        },
+        async batch() {
+          throw new Error("catalog must not access the database");
+        },
+      },
+      ENVIRONMENT: "staging" as const,
+      PREVIEW_CUSTOMER_FLOW_ENABLED: "true",
+      PAYMENT_MODE: "sepay-test" as const,
+      ORDER_CREATION_DATABASE_CONFIGURED: false,
+    };
+    assert.equal(resolvePaymentEnvironmentPolicy(env).orderCreationEnabled, true);
+
+    const response = await handleApiRequest(
+      new Request("https://crushify.test/api/v1/catalog"),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { checkout_enabled: boolean }).checkout_enabled, false);
+  });
+
+  it("enables only allowlisted Production test checkout when database and SePay TEST config are ready", async () => {
+    const unusedDatabase: Database = {
+      prepare() {
+        throw new Error("catalog must not access the database");
+      },
+      async batch() {
+        throw new Error("catalog must not access the database");
+      },
+    };
+    const testConfiguration = {
+      DB: unusedDatabase,
+      ENVIRONMENT: "production" as const,
+      PRODUCTION_TEST_MODE_ENABLED: "true",
+      PRODUCTION_TEST_ALLOWED_EMAILS: "owner@example.test",
+      PAYMENT_MODE: "sepay-test" as const,
+      SEPAY_WEBHOOK_SECRET: "t".repeat(64),
+      SEPAY_BANK_CODE: "MB",
+      SEPAY_BANK_ACCOUNT: "1234567890",
+      ORDER_CREATION_DATABASE_CONFIGURED: true,
+    };
+    const response = await handleApiRequest(
+      new Request("https://crushify.test/api/v1/catalog"),
+      testConfiguration,
+    );
+    assert.equal(response.status, 200);
+    const catalog = await response.json() as { checkout_enabled: boolean; test_mode: boolean };
+    assert.equal(catalog.checkout_enabled, true);
+    assert.equal(catalog.test_mode, true);
+
+    const missingDatabase = await handleApiRequest(
+      new Request("https://crushify.test/api/v1/catalog"),
+      { ...testConfiguration, ORDER_CREATION_DATABASE_CONFIGURED: false },
+    );
+    assert.equal((await missingDatabase.json() as { checkout_enabled: boolean }).checkout_enabled, false);
+    const invalidPayment = await handleApiRequest(
+      new Request("https://crushify.test/api/v1/catalog"),
+      { ...testConfiguration, SEPAY_BANK_ACCOUNT: undefined },
+    );
+    assert.equal((await invalidPayment.json() as { checkout_enabled: boolean }).checkout_enabled, false);
+
+    const blockedOrder = await handleApiRequest(
+      new Request("https://crushify.test/api/v1/orders", { method: "POST" }),
+      { ...testConfiguration, ORDER_CREATION_DATABASE_CONFIGURED: false },
+    );
+    assert.equal(blockedOrder.status, 503);
+    assert.equal((await blockedOrder.json() as { error: { code: string } }).error.code,
+      "DATABASE_CONFIGURATION_ERROR");
   });
 
   it("maps Vercel Preview to mock payments without opening checkout while Preview auth is disabled", async () => {
@@ -382,6 +558,26 @@ describe("SePay local-only payment safeguards", () => {
       /fulfillment recovery is disabled/);
     await assert.rejects(() => recoverPendingSePayWebhookEvents(env),
       /SePay webhook recovery is disabled/);
+    assert.equal(queries, 0);
+  });
+
+  it("does not recover production fulfillment before explicit activation", async () => {
+    let queries = 0;
+    const unusedDatabase: Database = {
+      prepare() {
+        queries++;
+        throw new Error("database must not be accessed");
+      },
+      async batch() {
+        queries++;
+        throw new Error("database must not be accessed");
+      },
+    };
+    const env = { DB: unusedDatabase, ENVIRONMENT: "production" as const };
+    await assert.rejects(() => handleFulfillmentForOrder(env, crypto.randomUUID()),
+      /fulfillment is disabled/);
+    await assert.rejects(() => recoverPendingFulfillments(env),
+      /fulfillment recovery is disabled/);
     assert.equal(queries, 0);
   });
 

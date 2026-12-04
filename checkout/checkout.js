@@ -11,6 +11,7 @@ const hostingMonthsInput = document.querySelector("#hosting-months");
 const durationNote = document.querySelector("#duration-note");
 const orderPanel = document.querySelector("#order-panel");
 const qrPanel = document.querySelector("#qr-panel");
+const testPaymentGuide = document.querySelector("#test-payment-guide");
 const qrImage = document.querySelector("#payment-qr");
 const qrContainer = document.querySelector("#payment-qr-container");
 const qrError = document.querySelector("#qr-error");
@@ -204,6 +205,9 @@ function updatePrice() {
   } else if (!catalog?.checkout_enabled) {
     durationNote.textContent = "Giá đã được duyệt; tính năng tạo đơn và thanh toán hiện chưa được bật.";
     durationNote.dataset.state = "error";
+  } else if (catalog?.test_mode === true) {
+    durationNote.textContent = "Chế độ SePay TEST: đơn chỉ dùng kiểm thử, không nhận tiền thật hoặc mở bán công khai.";
+    durationNote.dataset.state = "info";
   } else {
     durationNote.textContent = "Tổng tiền sẽ được máy chủ tính lại khi tạo đơn.";
     durationNote.dataset.state = "info";
@@ -281,6 +285,7 @@ function showOrder(order) {
   expiryLabel.textContent = order.expires_at ? new Date(order.expires_at).toLocaleString("vi-VN") : "—";
 
   const instructions = order.payment?.instructions;
+  const testInstructions = order.payment?.test_instructions;
   const qrUrl = instructions?.qr_url || order.payment?.qr_url;
   let trustedQrUrl = null;
   if (typeof qrUrl === "string") {
@@ -292,6 +297,17 @@ function showOrder(order) {
     }
   }
   qrPanel.hidden = !instructions;
+  const showTestPaymentGuide = testInstructions?.method === "sepay-dashboard-simulation" &&
+    order.payment?.test_mode === true &&
+    testInstructions.amount_minor === order.total_minor &&
+    testInstructions.currency === order.currency &&
+    typeof testInstructions.reference === "string";
+  testPaymentGuide.hidden = !showTestPaymentGuide;
+  if (showTestPaymentGuide) {
+    document.querySelector("#test-payment-amount").textContent =
+      formatAmount(testInstructions.amount_minor, testInstructions.currency);
+    document.querySelector("#test-payment-reference").textContent = testInstructions.reference;
+  }
   qrContainer.hidden = !trustedQrUrl || !instructions;
   qrError.hidden = true;
   const manualTransfer = order.payment?.provider === "MANUAL_BANK_TRANSFER";
@@ -318,7 +334,9 @@ function showOrder(order) {
     qrImage.removeAttribute("src");
     qrError.hidden = true;
   }
-  mockNote.hidden = order.payment?.mock_mode !== true || order.status !== "AWAITING_PAYMENT";
+  mockNote.hidden = order.payment?.mock_mode !== true;
+  mockNote.textContent =
+    "Chế độ mock không tạo mã QR hoặc giao dịch ngân hàng. Webhook kiểm thử được xác minh phía máy chủ.";
 
   const help = document.querySelector("#tracking-help");
   const messages = {

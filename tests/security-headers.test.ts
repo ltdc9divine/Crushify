@@ -12,6 +12,8 @@ const policyRoutes = [
   { route: "/templates/our-memories/", file: "templates/our-memories/index.html" },
   { route: "/templates/say-yes/", file: "templates/say-yes/index.html" },
   { route: "/templates/distance-means-nothing/", file: "templates/distance-means-nothing/index.html" },
+  { route: "/account/websites/", file: "account/websites/index.html" },
+  { route: "/custom-design/", file: "custom-design/index.html" },
   { route: "/checkout/", file: "checkout/index.html" },
   { route: "/admin/", file: "admin/index.html" },
   { route: "/p/index.html", file: "p/index.html" },
@@ -54,6 +56,8 @@ function vercelPageSources(): Map<string, string> {
       route,
       `${route.slice(0, -1)}/:path*`,
     ] as const),
+    ["/account/websites/", "/account/websites/:path*"],
+    ["/custom-design/", "/custom-design/:path*"],
     ["/checkout/", "/checkout/"],
     ["/admin/", "/admin/:path*"],
     ["/p/index.html", "/p/:path*"],
@@ -85,6 +89,64 @@ function directive(policy: string, name: string): string[] {
 }
 
 describe("static security headers and CSP", () => {
+  it("limits robots headers to publication recipient responses", async () => {
+    const vercel = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8")) as {
+      headers?: Array<{
+        source: string;
+        has?: Array<{ type: string; key: string; value?: string }>;
+        missing?: Array<{ type: string; key: string }>;
+        headers: Array<{ key: string; value: string }>;
+      }>;
+    };
+    assert.ok(Array.isArray(vercel.headers));
+    const publicationShell = vercel.headers.find((rule) => rule.source === "/p/:path*");
+    assert.equal(
+      publicationShell?.headers.find((header) => header.key.toLowerCase() === "x-robots-tag")?.value,
+      "noindex, nofollow",
+    );
+
+    const recipientTemplate = vercel.headers.find(
+      (rule) => rule.source === "/templates/:template/index.html",
+    );
+    assert.deepEqual(recipientTemplate?.has, [{
+      type: "query",
+      key: "mode",
+      value: "recipient",
+    }, {
+      type: "query",
+      key: "publication",
+      value: "g[A-Za-z0-9_-]{20,40}",
+    }]);
+    assert.deepEqual(recipientTemplate?.missing, [
+      { type: "query", key: "guest" },
+      { type: "query", key: "preview" },
+    ]);
+    const missingModeTemplate = vercel.headers.find(
+      (rule) => rule.source === "/templates/:template/index.html" &&
+        rule.has?.some((condition) => condition.key === "publication") &&
+        rule.missing?.some((condition) => condition.key === "guest"),
+    );
+    assert.ok(missingModeTemplate, "Missing mode-omitted publication noindex rule");
+    const legacyLoveLetter = vercel.headers.find(
+      (rule) => rule.source === "/templates/love-letter/index.html" &&
+        rule.has?.some((condition) => condition.key === "d"),
+    );
+    assert.ok(legacyLoveLetter, "Missing legacy Love Letter noindex rule");
+    assert.equal(
+      recipientTemplate?.headers.find((header) => header.key.toLowerCase() === "x-robots-tag")?.value,
+      "noindex, nofollow",
+    );
+
+    for (const rule of vercel.headers) {
+      if (rule.source === "/p/:path*" || rule.source === "/templates/:template/index.html") continue;
+      assert.equal(
+        rule.headers.some((header) => header.key.toLowerCase() === "x-robots-tag"),
+        false,
+        `Unexpected noindex header on ${rule.source}`,
+      );
+    }
+  });
+
   it("defines a compatible Vercel header policy per customer-facing static page", async () => {
     const rules = await readVercelHeaderRules();
     const pageSources = vercelPageSources();
@@ -180,7 +242,8 @@ describe("static security headers and CSP", () => {
       }
 
       for (const sourceText of sourceTexts) {
-        for (const resource of new Set(sourceText.match(/https:\/\/[^"'`\s<>]+/g) ?? [])) {
+        const resourceText = sourceText.replace(/<textarea\b[^>]*>[\s\S]*?<\/textarea>/gi, "");
+        for (const resource of new Set(resourceText.match(/https:\/\/[^"'`\s<>]+/g) ?? [])) {
           if (resource.includes("fonts.googleapis.com")) {
             assert.ok(directive(policy, "style-src").includes("https://fonts.googleapis.com"), `${file} font stylesheet denied`);
           } else if (resource.includes("fonts.gstatic.com")) {
@@ -342,6 +405,8 @@ describe("static security headers and CSP", () => {
       "/templates/our-memories/:path*",
       "/templates/say-yes/:path*",
       "/templates/distance-means-nothing/:path*",
+      "/account/websites/:path*",
+      "/custom-design/:path*",
       "/checkout/",
       "/checkout/:path*",
       "/admin/:path*",
@@ -352,5 +417,20 @@ describe("static security headers and CSP", () => {
     ]);
     assert.ok([...headerRules.values()].every((headers) =>
       !headers.has("strict-transport-security")), "Do not duplicate the hosting platform's HTTPS-only HSTS policy");
+  });
+
+  it("keeps the account and custom-design CSPs synchronized in the static headers file", async () => {
+    const rules = await readVercelHeaderRules();
+    const contents = (await readFile(new URL("../_headers", import.meta.url), "utf8"))
+      .replace(/\r\n?/g, "\n");
+    for (const source of ["/account/websites/:path*", "/custom-design/:path*"]) {
+      const staticSource = source.replace("/:path*", "/*");
+      const section = contents.split(`${staticSource}\n`)[1]?.split(/\n(?=\/)/, 1)[0];
+      assert.ok(section, `Missing _headers rule for ${staticSource}`);
+      const csp = rules.get(source)?.get("content-security-policy");
+      assert.ok(csp, `Missing Vercel CSP for ${source}`);
+      assert.ok(section.includes(`Content-Security-Policy: ${csp}`),
+        `Static CSP differs for ${staticSource}`);
+    }
   });
 });

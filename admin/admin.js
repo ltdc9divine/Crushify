@@ -222,6 +222,7 @@
     renderManualPayments(data.pending_manual_payments);
     renderTable(document.querySelector("#orders"), data.orders, [
       { key: "order_reference", title: "Mã đơn" },
+      { key: "payment_environment", title: "Môi trường thanh toán" },
       { key: "email", title: "Khách hàng" },
       { key: "template_id", title: "Mẫu" },
       { key: "order_type", title: "Loại" },
@@ -233,6 +234,7 @@
     ]);
     renderTable(document.querySelector("#payments"), data.payments, [
       { key: "order_reference", title: "Mã đơn" },
+      { key: "payment_environment", title: "Môi trường thanh toán" },
       { key: "email", title: "Khách hàng" },
       { key: "provider", title: "Provider" },
       { key: "provider_payment_id", title: "Mã giao dịch provider" },
@@ -242,6 +244,7 @@
     ]);
     renderTable(document.querySelector("#settlement-evidence"), data.settlement_evidence, [
       { key: "order_reference", title: "Mã đơn" },
+      { key: "payment_environment", title: "Môi trường thanh toán" },
       { key: "evidence_source", title: "Nguồn bằng chứng" },
       { key: "source_transaction_id", title: "Mã giao dịch" },
       { key: "amount_minor", title: "Số tiền (minor)" },
@@ -265,6 +268,7 @@
     ]);
     renderTable(document.querySelector("#webhook-reviews"), data.webhook_reviews, [
       { key: "event_id", title: "Webhook event" },
+      { key: "payment_environment", title: "Môi trường thanh toán" },
       { key: "order_reference", title: "Mã đơn" },
       { key: "outcome", title: "Kết quả" },
       { key: "review_reason", title: "Lý do" },
@@ -274,6 +278,7 @@
     ]);
     renderTable(document.querySelector("#fulfillment-jobs"), data.fulfillment_jobs, [
       { key: "order_reference", title: "Mã đơn" },
+      { key: "payment_environment", title: "Môi trường thanh toán" },
       { key: "email", title: "Khách hàng" },
       { key: "status", title: "Trạng thái" },
       { key: "attempts", title: "Lần thử" },
@@ -283,6 +288,7 @@
     ]);
     renderTable(document.querySelector("#publications"), data.publications, [
       { key: "order_reference", title: "Mã đơn" },
+      { key: "payment_environment", title: "Môi trường thanh toán" },
       { key: "email", title: "Khách hàng" },
       { key: "template_id", title: "Mẫu" },
       { key: "status", title: "Website" },

@@ -1,6 +1,6 @@
 # Crushify Security Plan
 
-**Status:** local synthetic payment tests and an explicitly gated Vercel Preview SePay Test-mode/publication path exist in source. Preview configuration, provider accounts, deployment, and Sandbox execution are **NOT VERIFIED**. Production checkout and webhook settlement are **NOT ENABLED**; Production publication mutations are disabled. This is not a security certification. Review with a qualified security/privacy professional before launch.
+**Status:** local synthetic payment tests and gated Preview flows exist in source. A distinct Production TEST-only order/webhook/fulfillment/publication path is restricted to allowlisted test accounts and immutable test orders. Production credentials, migration ledger/schema, provider Sandbox setup, and deployment are **NOT VERIFIED**; Live payment and ordinary Production fulfillment remain disabled. This is not a security certification. Review with a qualified security/privacy professional before launch.
 
 ## 1. Threat model and assets
 
@@ -8,10 +8,10 @@ Protect customer contact details, private drafts/briefs, uploaded originals, pre
 
 ## 2. Admin authentication and access
 
-- Put admin routes behind Cloudflare Access using a managed identity provider, MFA and allowlisted operator identities.
-- Enforce application roles (`support`, `designer`, `finance`, `admin`) and least privilege; Access authentication alone does not replace authorization.
-- Step-up MFA/dual review for refunds, manual payment reconciliation, deletion, role changes and unpublishing.
-- Short-lived secure sessions, revocation, audit all privileged actions; no shared accounts.
+- The implemented admin boundary uses an active customer magic-link session plus an exact server-side `ADMIN_EMAILS` allowlist. It has no MFA or separate application role model.
+- Admin mutations require CSRF validation in addition to the allowlist check. Manual payment confirmation, fulfillment recovery and publication-derivative reconciliation are environment-gated and audited.
+- Cloudflare Access, managed identity/MFA, application roles (`support`, `designer`, `finance`, `admin`) and step-up/dual review remain future hardening options. They must not be described as already enforced.
+- Use short-lived secure sessions, revocation and immutable audit records; do not use shared accounts.
 - Secrets only in environment-specific server-side secret stores (currently none are configured for Vercel, Netlify, Turso, Cloudinary or SePay); rotate/revoke and never include in GitHub/browser/logs.
 
 ## 3. Customer authentication and authorization
@@ -83,7 +83,7 @@ IDOR across every entity; preview expiry/revocation; public slug collision; XSS 
 - Local Node HTTP test code covers multi-cookie session/CSRF flow, API contract, CORS allow/deny, and safe Turso errors. No hosted Vercel test, real Turso test, or Cloudinary account test is verified here. Current Vercel plan eligibility for commercial use is **NOT VERIFIED**; owner confirmation is required before commercial activity.
 - Legacy Worker R2 bucket/CORS configuration and current deployment state are **NOT VERIFIED**. Switching storage providers does not move existing binaries; a separate migration and reconciliation plan is required. Do not assume changing the provider setting is a safe rollback after writes.
 - Session cookies are `Secure` outside explicit local test mode. `ENVIRONMENT=staging` disables local mail mode even if `LOCAL_TEST_MODE` is accidentally set. Preview capabilities are passed in the Authorization header; the browser link carries the token in its fragment. These flows have local integration coverage only.
-- No admin authentication, checkout/payment protection, published media, production rate limiting/WAF policy, backup/restore, deletion-retention policy, security assessment, or production secrets/deployment is implemented.
+- Implemented admin authentication is limited to the magic-link session plus exact-email allowlist model described above; it does not provide MFA. Implemented checkout/payment, HMAC webhook, manual-settlement, publication, ownership, asset authorization and lifecycle protections are not a substitute for the remaining Production rate limiting/WAF, backup/restore, deletion-retention, operational, security-assessment and deployed-secret work.
 
 ## 11. Legacy Cloudflare staging notes
 
@@ -100,7 +100,7 @@ Older Cloudflare D1/R2 staging observations in this file are historical and are 
 
 ## 13. Phase 5 payment limits and controls
 
-- Local order/webhook routes require the local test policy and local settings. Vercel Preview defaults to disabled and enables the customer/payment flow only when `PREVIEW_CUSTOMER_FLOW_ENABLED=true`, `PREVIEW_PAYMENT_MODE=sepay-test`, and the complete isolated Preview database, storage, email, SePay webhook/bank, allowlist, and lifecycle configuration validates. Only Preview-scoped settings are mapped into the shared API. Production checkout and webhook settlement are disabled.
+- Local order/webhook routes require the local test policy and local settings. Vercel Preview defaults to disabled and enables the customer/payment flow only when the complete isolated Preview configuration validates. Production defaults to disabled and can select only SePay TEST through the dedicated `PRODUCTION_TEST_*` settings, a configured test-account allowlist, and valid database readiness. Only the matching environment-scoped settings are mapped into the shared API; Production TEST orders are marked immutable and isolated from ordinary orders.
 - The server only reads price from `template_prices`; migration 0003 adds the empty catalog and deliberately seeds no prices. Never activate an assumed price or use test fixtures outside a disposable local database.
 - Orders require owner session, CSRF and a request-bound idempotency key. Amount/currency/status fields from the browser are rejected. Order lookup is owner-scoped and non-enumerable.
 - SePay callbacks are limited to 64 KiB, authenticate exact raw bytes using HMAC-SHA256 and a ±300-second timestamp, and persist the event before processing. Database uniqueness/conditional updates protect provider transaction idempotency and concurrent retry behavior.
@@ -109,11 +109,11 @@ Older Cloudflare D1/R2 staging observations in this file are historical and are 
 - SePay webhook event IDs and SePay API v2 transaction UUIDs are distinct identity domains. The API v2 client, observation-only persistence/cursor path, and protected Preview-only manual trigger have local test coverage. Credential/configuration status and any deployment/provider execution are **NOT VERIFIED**; no scan Cron exists. API UUIDs live in a separate observation table and cannot authorize settlement. Reference-field mapping and transaction currency remain unverified, so observations are not automatically matched or settled. The only settlement authorization path is matching `VERIFIED` `SEPAY_WEBHOOK` evidence created by the signed-webhook processing path. A SePay `{"success":true}` webhook acknowledgment confirms delivery response only, not Crushify settlement.
 - Raw webhook JSON includes financial account/transaction information. Current prototype has no production retention/access policy, alerting, dead-letter queue, scheduled reconciliation or admin review UI. Do not expose it to customer endpoints or logs.
 - Local unit and integration tests use generated per-run HMAC secrets, a synthetic `0000000000` receiving-account fixture, and an artificial VND 50,000 price in isolated databases. No bank transfer or SePay endpoint is contacted by tests.
-- No Live checkout or Production webhook settlement is enabled. The Production policy permits recovery attempts for existing fulfillment jobs, but publication mutations reject Production; an end-to-end Production entitlement/fulfillment flow is **NOT PRODUCTION READY**. Refund handling, admin reconciliation, and Production publication are not enabled. Local synthetic payment evidence is not proof of a real settlement.
+- No Live checkout, real-money settlement, or ordinary Production fulfillment is enabled. The explicitly gated Production TEST path permits only synthetic test orders and verified TEST-secret webhook events; failure/retry/recovery still requires owner verification of remote schema, credentials, and deployment. Refund handling, Live reconciliation, and an operator review workflow are not implemented. Local synthetic payment evidence is not proof of a real settlement.
 
 ## 14. Phase 6 publication controls and limits
 
-- Publication mutations fail closed except for local test mode or the explicitly enabled Vercel Preview/staging customer flow. They remain disabled in Production. This guard is not a substitute for Production authorization, operations, or a staged rollout.
+- Publication mutations fail closed except for local test mode, the explicitly enabled Preview/staging customer flow, or the dedicated Production TEST gate for test-marked orders only. Ordinary Production publications remain inaccessible to this path. This guard is not a substitute for Live Production authorization, operations, or a staged rollout.
 - Before publish and on each public content/media read, the service rechecks the owner/design/order chain, paid self-service order, successful payment, matching processed webhook event, amount/currency, active template/schema, and renderer version. The browser cannot supply payment state.
 - Public slugs are random bearer capabilities. The implementation stores the slug in D1 so the authenticated owner dashboard can reconstruct its link, and stores a hash for public-route lookup; protect D1 access/backups as sensitive bearer secrets. The public renderer receives allowlisted template data, not customer/design/order identifiers or creator controls. Responses are `no-store` and `noindex`.
 - Original uploaded images remain private. A distinct derivative is created only for an explicitly consented asset and served only while the matching publication and consent remain active. Withdrawal, unpublish, revoke, expiry, or design deletion denies access; binary cleanup failures are recorded as pending.

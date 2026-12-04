@@ -31,7 +31,7 @@ describe("Turso/libSQL migrations", () => {
     try {
       const migrations = await loadMigrations();
       assert.deepEqual(await applyMigrations(client, migrations),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       assert.deepEqual(await applyMigrations(client, migrations), []);
 
       const ledger = await client.execute(
@@ -62,6 +62,7 @@ describe("Turso/libSQL migrations", () => {
         [22, "custom_design_customer_replies"],
         [23, "manual_bank_transfer_settlement"],
         [24, "manual_payment_activity_audit"],
+        [25, "test_order_isolation"],
       ]);
 
       const foreignKeys = await client.execute("PRAGMA foreign_keys");
@@ -224,7 +225,7 @@ describe("Turso/libSQL migrations", () => {
           "audit-migration-request", timestamp],
       });
 
-      assert.deepEqual(await applyMigrations(client, migrations), [24]);
+      assert.deepEqual(await applyMigrations(client, migrations), [24, 25]);
       assert.deepEqual((await client.execute(
         `SELECT id, actor_customer_id, request_id, action, outcome,
                 target_type, target_id, created_at
@@ -422,7 +423,7 @@ describe("Turso/libSQL migrations", () => {
       assert.ok(!before.rows.some((row) => row.name === "reconciliation_state"));
 
       assert.deepEqual(await applyMigrations(client, migrations),
-        [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+        [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       const after = await client.execute("PRAGMA table_info('asset_upload_attempts')");
       assert.ok(after.rows.some((row) => row.name === "reconciliation_state"));
       const indexes = await client.execute("PRAGMA index_list('asset_upload_attempts')");
@@ -463,7 +464,7 @@ describe("Turso/libSQL migrations", () => {
 
       assert.deepEqual(await applyMigrations(
         client, migrations,
-      ), [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+      ), [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       assert.deepEqual((await client.execute(
         `SELECT id, provider_create_succeeded_at, next_cleanup_at
          FROM publication_derivative_operations ORDER BY id`,
@@ -568,7 +569,7 @@ describe("Turso/libSQL migrations", () => {
         }
       }
 
-      assert.deepEqual(await applyMigrations(client, migrations), [15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+      assert.deepEqual(await applyMigrations(client, migrations), [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       const evidence = await client.execute(
         `SELECT payment_id, evidence_source, source_transaction_id, amount_minor,
                 currency, verified_at, status
@@ -723,7 +724,7 @@ describe("Turso/libSQL migrations", () => {
       ]);
 
       assert.deepEqual(await applyMigrations(client, migrations),
-        [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+        [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       const attempts = await client.execute(
         "SELECT reconciliation_state FROM asset_upload_attempts ORDER BY session_id",
       );
@@ -777,7 +778,7 @@ describe("Turso/libSQL migrations", () => {
       });
 
       assert.deepEqual(await applyMigrations(client, migrations),
-        [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+        [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
       const preserved = await client.execute(
         `SELECT status, attempts, last_error_code, started_at, completed_at,
                 next_attempt_at, lease_token, lease_expires_at, last_failure_at

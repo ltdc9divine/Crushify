@@ -6,7 +6,6 @@
 @media(max-width:700px){#heartCanvas{height:390px}}
 @media(max-width:390px){#heartCanvas{height:345px}}
 html{overflow-x:clip}
-.template-card[data-href]{cursor:pointer}
 .template-card[data-href] .template-art{transition:transform .25s,border-color .25s}
 .template-card[data-href]:hover .template-art,.template-card[data-href]:focus-within .template-art{transform:translateY(-4px);border-color:rgba(242,140,171,.55)}
 a.round-arrow{display:grid;place-items:center}
@@ -24,11 +23,8 @@ dialog.preview-modal::backdrop{background:rgba(7,3,8,.82);backdrop-filter:blur(1
 .duration-unavailable{padding:10px 12px;border-left:2px solid var(--pink);background:rgba(242,140,171,.08);color:#e8c7d2;font-size:12px;line-height:1.6}
 .skip-link{position:fixed;top:12px;left:12px;z-index:100;padding:12px 16px;border-radius:8px;background:#fff7f7;color:#280e1b;transform:translateY(-180%);transition:transform .2s}
 .skip-link:focus-visible{transform:translateY(0);outline:3px solid var(--pink);outline-offset:3px}
-.template-card{position:relative}
 .template-card-link{color:inherit}
-.template-card-link::after{content:"";position:absolute;inset:0}
 .template-card-link:focus-visible{outline:2px solid var(--pink);outline-offset:3px}
-.template-order-link,.round-arrow,.template-preview{position:relative;z-index:1}
 .template-price{margin:8px 0 0!important;color:#f2c0d0!important;font-size:11px!important;line-height:1.5}
 .footer-links{flex-wrap:wrap}
 .faq{padding-top:75px;padding-bottom:110px;border-top:1px solid var(--line)}
@@ -40,3 +36,4 @@ dialog.preview-modal::backdrop{background:rgba(7,3,8,.82);backdrop-filter:blur(1
 .faq-list a{color:#f2a4bb;text-decoration:underline;text-underline-offset:3px}
 @media(max-width:700px){.menu-toggle{width:44px;height:44px}.faq{padding-top:58px;padding-bottom:76px}.faq-list summary{min-height:52px;padding:15px 3px;font-size:13px}.round-arrow{width:44px;height:44px}}
 @media(pointer:coarse){.filter-chip{min-height:44px}.template-preview{min-height:44px;padding:10px 0;font-size:12px}.round-arrow{min-width:44px;min-height:44px}.faq-list summary{min-height:56px}}
+:where(a,button,summary):focus-visible{outline:3px solid #fff7f7;outline-offset:3px;box-shadow:0 0 0 6px #d85d83}

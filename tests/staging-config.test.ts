@@ -6,6 +6,7 @@ import {
   assertTursoStagingConfiguration,
   resolveTursoStagingMigrationTarget,
 } from "../scripts/staging-config.ts";
+import { CRUSHIFY_PRODUCTION_TURSO_HOSTNAME } from "../src/database/turso-identity.ts";
 
 const validTursoEnvironment = {
   CRUSHIFY_STAGING_PROFILE: "local",
@@ -228,8 +229,8 @@ describe("staging script environment guards", () => {
         TURSO_CONFIRM_HOSTNAME: "crushify-preview-crushify.aws-ap-southeast-1.example",
       },
       {
-        TURSO_STAGING_DATABASE_URL: "libsql://crushify-production-crushify.aws-ap-southeast-1.turso.io",
-        TURSO_CONFIRM_HOSTNAME: "crushify-production-crushify.aws-ap-southeast-1.turso.io",
+        TURSO_STAGING_DATABASE_URL: `libsql://${CRUSHIFY_PRODUCTION_TURSO_HOSTNAME}`,
+        TURSO_CONFIRM_HOSTNAME: CRUSHIFY_PRODUCTION_TURSO_HOSTNAME,
       },
       { TURSO_STAGING_DATABASE_URL: "libsql://crushify-preview-crushify.aws-ap-southeast-1.turso.io/path" },
       { TURSO_STAGING_DATABASE_URL: "libsql://crushify-preview-crushify.aws-ap-southeast-1.turso.io:443" },

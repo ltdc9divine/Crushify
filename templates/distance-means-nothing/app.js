@@ -58,21 +58,24 @@ function tick(){const cl=$('#clocks'),[A,B]=[S.sender,S.receiver],ok=validTz(A.t
 setInterval(()=>!document.hidden&&tick(),1000);
 // ---------- panel / phases ----------
 const panel=$('#panel');
-function open(e,t,b){$('#pe').textContent=e||'';$('#pt').textContent=t||'';$('#pb').textContent=b||'';panel.hidden=false;$('#close').focus()}
-$('#close').onclick=()=>{panel.hidden=true;scene?.reset()};
+let panelTrigger=null;
+function hidePanel(){panel.hidden=true;if(panelTrigger?.isConnected)panelTrigger.focus();panelTrigger=null}
+function closePanel(){hidePanel();scene?.reset()}
+function open(e,t,b){if(panel.hidden)panelTrigger=document.activeElement;$('#pe').textContent=e||'';$('#pt').textContent=t||'';$('#pb').textContent=b||'';panel.hidden=false;$('#close').focus()}
+$('#close').onclick=closePanel;
 const phase=$('#phase');function say(t){phase.textContent=t;phase.classList.remove('fade');void phase.offsetWidth;phase.classList.add('fade')}
 const PH=[()=>'',()=>'Hai thế giới.\nMột trái tim.',()=>'Dẫu cách nhau muôn trùng,\nanh vẫn luôn ở trong tim em.',()=>{phase.textContent='';phase.className=''}];
 function onPhase(i){if(i===0)say(`${S.sender.name||'Bạn'}  ·  ${S.receiver.name||'Người ấy'}`);else if(i===1)say('Hai nơi chốn.\nMột trái tim. Khoảng cách chẳng là gì.');else if(i===2)say('Dẫu cách nhau muôn trùng,\nanh vẫn luôn ở trong tim em.');else{phase.textContent='';phase.className=''}}
 function onPick(u){if(u.type==='msg'){const m=S.messages[u.index];open(m.emoji,m.title,m.body)}else if(u.type==='link')open('💞',S.headline,S.message||'')
  else if(u.type==='A'||u.type==='B'){const p=u.type==='A'?S.sender:S.receiver;if(p.name||p.city)open('🪐',p.name,p.city)}}
 // ---------- tools ----------
-const act={rotate(b){const v=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',v);scene?.setAuto(v)},zin:()=>zoom(.8),zout:()=>zoom(1.25),pa:()=>scene?.focusPlanet(0),pb:()=>scene?.focusPlanet(1),link:()=>{scene?.focusLink();onPick({type:'link'})},reset:()=>{panel.hidden=true;scene?.reset()},
- parts(b){const v=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',v);scene?.setParticles(v)},replay:()=>{panel.hidden=true;scene?.start()},skip:()=>scene?.skip(),
+const act={rotate(b){const v=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',v);scene?.setAuto(v)},zin:()=>zoom(.8),zout:()=>zoom(1.25),pa:()=>scene?.focusPlanet(0),pb:()=>scene?.focusPlanet(1),link:()=>{scene?.focusLink();onPick({type:'link'})},reset:()=>{hidePanel();scene?.reset()},
+ parts(b){const v=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',v);scene?.setParticles(v)},replay:()=>{hidePanel();scene?.start()},skip:()=>scene?.skip(),
  full:()=>document.fullscreenElement?document.exitFullscreen():$('#stage').requestFullscreen?.(),end:()=>{$('#final').hidden=false;$('#sig').textContent=[S.sender.name,S.receiver.name].filter(Boolean).join(' & ')}};
 function zoom(k){if(!scene)return;const c=scene.cam,t=scene.ctl.target;c.position.sub(t).multiplyScalar(k).add(t)}
 $$('#tools button').forEach(b=>b.onclick=()=>act[b.dataset.a](b));$('#back').onclick=()=>$('#final').hidden=true;
 if(!document.fullscreenEnabled&&!document.webkitFullscreenEnabled)$('[data-a=full]').hidden=true;
-addEventListener('keydown',e=>{if(e.key==='Escape'){panel.hidden=true;$('#final').hidden=true}});
+addEventListener('keydown',e=>{if(e.key==='Escape'){if(document.body.classList.contains('view')){setView(false);return}if(!panel.hidden)hidePanel();$('#final').hidden=true}});
 // ---------- mode / tabs / share ----------
 function setView(v){document.body.classList.toggle('view',v);document.body.classList.toggle('view-preview',v);scene?.resize();if(v)$('#backEdit').focus();else $('#viewAs').focus()}
 $('#viewAs').onclick=()=>{setView(true);scene?.start();history.replaceState(null,'','#preview')};
