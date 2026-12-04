@@ -174,7 +174,7 @@ function resolveProductionTarget(
 export function validateProductionMigrationSet(
   migrations: SqlMigration[],
 ): SqlMigration[] {
-  const ordered = [...migrations].sort((left, right) => left.version - right.version);
+  const ordered = migrations.toSorted((left, right) => left.version - right.version);
   if (ordered.length !== PRODUCTION_MIGRATION_COUNT) {
     fail("SOURCE_MIGRATION_COUNT_MISMATCH");
   }

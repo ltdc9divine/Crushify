@@ -31,7 +31,7 @@ function bind(){$$('[data-k]').forEach(el=>{el.value=get(S,el.dataset.k)??''});$
 $$('[data-k]').forEach(el=>el.addEventListener('input',()=>{let v=el.value;if(el.type==='number')v=v?+v:null;set(S,el.dataset.k,v);if(el.dataset.k==='distance.mode')$('#kmRow').hidden=v!=='manual';changed(el.dataset.k==='theme'||el.dataset.k==='animation')}));
 $$('[data-city]').forEach(el=>el.addEventListener('input',()=>{const p=S[el.dataset.city],c=CITIES.find(x=>x.n.toLowerCase()===el.value.trim().toLowerCase());
  p.city=el.value;if(c){Object.assign(p,{timezone:c.tz,lat:c.lat,lon:c.lon});$(`[data-k="${el.dataset.city}.timezone"]`).value=c.tz}else{p.lat=p.lon=null}changed()}));
-function listMsgs(){const L=$('#msgList');L.innerHTML='';S.messages.forEach((m,i)=>{const d=document.createElement('div');d.className='msg';
+function listMsgs(){const L=$('#msgList');L.replaceChildren();S.messages.forEach((m,i)=>{const d=document.createElement('div');d.className='msg';
  d.innerHTML=`<input class="e" maxlength="4" placeholder="💌" aria-label="Biểu tượng"><input class="t" placeholder="Mở khi em nhớ anh" aria-label="Tiêu đề"><textarea class="c" rows="3" placeholder="Viết lời nhắn của bạn" aria-label="Nội dung"></textarea><button type="button">Xóa</button>`;
  $('.e',d).value=m.emoji||'';$('.t',d).value=m.title||'';$('.c',d).value=m.body||'';
  $('.e',d).oninput=e=>{m.emoji=e.target.value;changed(2)};$('.t',d).oninput=e=>{m.title=e.target.value;changed(2)};$('.c',d).oninput=e=>{m.body=e.target.value;changed(2)};

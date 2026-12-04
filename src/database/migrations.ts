@@ -65,7 +65,7 @@ export async function applyMigrations(
   migrations: SqlMigration[],
 ): Promise<number[]> {
   await enableForeignKeys(client);
-  const ordered = [...migrations].sort((a, b) => a.version - b.version);
+  const ordered = migrations.toSorted((a, b) => a.version - b.version);
   const versions = new Set<number>();
   for (const migration of ordered) {
     if (!Number.isSafeInteger(migration.version) || migration.version < 1 ||

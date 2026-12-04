@@ -246,7 +246,7 @@ function parseConsentList(value: unknown, requiredIds: string[]): Array<{ assetI
         entry.consent_version !== CONSENT_VERSION) return null;
     consents.push({ assetId: entry.asset_id });
   }
-  const expected = [...requiredIds].sort();
+  const expected = requiredIds.toSorted();
   const actual = consents.map(({ assetId }) => assetId);
   if (new Set(actual).size !== actual.length || actual.some((id) => !expected.includes(id))) return null;
   return consents;

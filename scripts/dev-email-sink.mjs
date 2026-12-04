@@ -85,7 +85,7 @@ export async function startLocalEmailInbox({ port = defaultPort } = {}) {
         "Content-Type": "text/html; charset=utf-8",
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
-      }).end(inboxDocument([...messages].reverse()));
+      }).end(inboxDocument(messages.toReversed()));
       return;
     }
 

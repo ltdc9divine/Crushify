@@ -1,6 +1,7 @@
 import { MAX_IMAGE_BYTES } from "./http.ts";
 
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const PNG_CHUNK_TYPE_DECODER = new TextDecoder("utf-8", { fatal: true });
 const PNG_RETAINED_CHUNKS = new Set([
   "IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP",
   "sBIT", "bKGD", "hIST", "pHYs", "acTL", "fcTL", "fdAT",
@@ -37,7 +38,12 @@ function stripPngMetadata(bytes: Uint8Array): Uint8Array {
     if (dataLength > bytes.byteLength - offset - 12) {
       throw new TypeError("Image metadata could not be sanitized");
     }
-    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    let type: string;
+    try {
+      type = PNG_CHUNK_TYPE_DECODER.decode(bytes.subarray(offset + 4, offset + 8));
+    } catch {
+      throw new TypeError("Image metadata could not be sanitized");
+    }
     if (!/^[A-Za-z]{4}$/.test(type)) {
       throw new TypeError("Image metadata could not be sanitized");
     }

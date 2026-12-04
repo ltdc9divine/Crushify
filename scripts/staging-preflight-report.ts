@@ -45,8 +45,8 @@ function invalidReport(): never {
 }
 
 function hasExactKeys(value: Record<string, unknown>, keys: string[]): boolean {
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
+  const actual = Object.keys(value).toSorted();
+  const expected = keys.toSorted();
   return actual.length === keys.length &&
     actual.every((key, index) => key === expected[index]);
 }

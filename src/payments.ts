@@ -478,7 +478,7 @@ async function createOrder(
     duration_type: term.type,
     hosting_months: term.type === "monthly" ? term.months : null,
     renewal_publication_id: body.renewal_publication_id ?? null,
-    asset_consents: [...consentIds].sort(),
+    asset_consents: consentIds.toSorted(),
   };
   const fingerprint = await sha256(JSON.stringify(requestFingerprintInput));
   const matchesStoredRequestHash = async (stored: {

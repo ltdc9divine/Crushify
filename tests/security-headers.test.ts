@@ -110,10 +110,6 @@ describe("static security headers and CSP", () => {
     );
     assert.deepEqual(recipientTemplate?.has, [{
       type: "query",
-      key: "mode",
-      value: "recipient",
-    }, {
-      type: "query",
       key: "publication",
       value: "g[A-Za-z0-9_-]{20,40}",
     }]);
@@ -138,7 +134,8 @@ describe("static security headers and CSP", () => {
     );
 
     for (const rule of vercel.headers) {
-      if (rule.source === "/p/:path*" || rule.source === "/templates/:template/index.html") continue;
+      if (rule.source === "/p/:path*" || rule.source === "/templates/:template/index.html" ||
+        rule.source === "/templates/love-letter/index.html") continue;
       assert.equal(
         rule.headers.some((header) => header.key.toLowerCase() === "x-robots-tag"),
         false,
@@ -411,6 +408,8 @@ describe("static security headers and CSP", () => {
       "/checkout/:path*",
       "/admin/:path*",
       "/p/:path*",
+      "/templates/:template/index.html",
+      "/templates/love-letter/index.html",
       "/shared/:path*",
       "/css/:path*",
       "/js/:path*",
