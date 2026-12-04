@@ -85,7 +85,7 @@ Checkout checkbox hiện là xác nhận trong form, không phải liên kết t
 | P0 — customer readiness | Điều khoản, quyền riêng tư, hoàn tiền và hỗ trợ chưa sẵn sàng | README ghi chính sách hỗ trợ/hoàn tiền chưa được triển khai/phê duyệt; email support cần xác nhận; checkbox checkout không dẫn tới Terms. | Chủ sở hữu phê duyệt chính sách, xác minh kênh hỗ trợ và liên kết các chính sách trong luồng checkout trước khi mở bán. |
 | P1 — checkout reliability | Recovery/idempotency checkout | [`checkout/checkout.js`](../checkout/checkout.js), [`checkout/checkout-intent.js`](../checkout/checkout-intent.js) và server replay theo `(customer_id, idempotency_key)` hiện có cơ chế local recovery, cursor pagination, account scoping và stale-write protection. Cần tiếp tục theo dõi 5000-order safety cap, lost response và browser/profile lifecycle. | Giữ nguyên server replay; dùng các test browser/D1 hiện có để xác minh trước khi mở Production. |
 | P1 — tài liệu vận hành | Hướng dẫn migrate Turso mâu thuẫn với script | README hướng dẫn dùng `npm run db:migrate:turso` với URL/token Turso; [`scripts/migrate-turso.ts`](../scripts/migrate-turso.ts) chỉ chấp nhận SQLite `file:` URL và token rỗng. | Viết lại README để mô tả đúng boundary; remote migration cần command và quy trình riêng được phê duyệt. |
-| P1 — tài liệu schema | Tài liệu migration đã lệch và đã được đồng bộ trong đợt cleanup | [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) trước đây mô tả phạm vi kết thúc ở 0014 trong khi source có migrations tới 0023; tài liệu hiện đã ghi rõ 23 migrations và migration `0023`. [`FINAL-API-HANDOFF.md`](FINAL-API-HANDOFF.md) đã liệt kê ledger tới 0023. | Giữ sequence/migration ledger bất biến; không dùng tài liệu làm bằng chứng remote migration đã được áp dụng. |
+| P1 — tài liệu schema | Tài liệu migration đã lệch và đã được đồng bộ trong đợt cleanup | [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md), [`FINAL-API-HANDOFF.md`](FINAL-API-HANDOFF.md) và [`MIGRATION_MANIFEST.md`](MIGRATION_MANIFEST.md) ghi nhận 25 migration source từ 0001 tới 0025. Các file/manifest này không xác lập trạng thái ledger Production. | Giữ sequence/migration ledger bất biến; chỉ ghi trạng thái remote theo bằng chứng vận hành owner-confirmed hiện hành. |
 | P1 — tài liệu kiến trúc | Một số tài liệu Preview/auth/Cloudinary là snapshot cũ hoặc mâu thuẫn | [`API_SPECIFICATION.md`](API_SPECIFICATION.md) có các tuyên bố Preview Cloudinary không nhất quán; [`SECURITY_PLAN.md`](SECURITY_PLAN.md) còn yêu cầu Cloudflare Access/MFA và mô tả admin chưa triển khai, trong khi source hiện có route/session admin ở cấp ứng dụng. | Gắn nhãn tài liệu lịch sử hoặc cập nhật một nguồn chuẩn; không coi source admin hiện tại là có MFA nếu chưa có bằng chứng. |
 | P2 — vận hành | Hosting Production/provider chưa được quyết định và xác minh | Tài liệu hosting coi các phương án là đánh giá; không có bằng chứng cấu hình account/provider, Cron hosted hay khôi phục backup. | Chủ sở hữu chọn hosting và xác nhận riêng database, media, email, payments, Cron, logging và backup/recovery. |
 
@@ -94,7 +94,7 @@ Các mục trên là rủi ro kỹ thuật/vận hành và thiếu bằng chứn
 ## 6. Tài liệu cần đồng bộ
 
 1. **Migration:** [`README.md`](../README.md) phân biệt `db:migrate:turso` local-file với các lệnh preflight/migrate Turso staging. Script `scripts/migrate-turso.ts` từ chối remote URL/token; migration Preview/Turso dùng `scripts/staging-turso.ts` và cần xác nhận riêng.
-2. **Schema:** [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md), [`FINAL-API-HANDOFF.md`](FINAL-API-HANDOFF.md) và [`MIGRATION_MANIFEST.md`](MIGRATION_MANIFEST.md) hiện ghi nhận 24 migration trong [`migrations/`](../migrations), từ 0001 đến 0024. Migration 0024 không được coi đã áp dụng ở bất kỳ database remote nào.
+2. **Schema:** [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md), [`FINAL-API-HANDOFF.md`](FINAL-API-HANDOFF.md) và [`MIGRATION_MANIFEST.md`](MIGRATION_MANIFEST.md) ghi nhận 25 migration source trong [`migrations/`](../migrations), từ 0001 đến 0025. Không suy luận remote ledger từ source; trạng thái Production chỉ được ghi từ bằng chứng vận hành owner-confirmed hiện hành.
 3. **Hosting:** [`docs/HOSTING_PRODUCTION_EVALUATION.md`](HOSTING_PRODUCTION_EVALUATION.md) là đánh giá lựa chọn, không phải xác nhận đã chọn provider. Không dùng nó làm bằng chứng account hoặc deployment đã cấu hình.
 4. **Preview và storage:** [`API_SPECIFICATION.md`](API_SPECIFICATION.md), [`SECURITY_PLAN.md`](SECURITY_PLAN.md), [`VERCEL_STAGING.md`](VERCEL_STAGING.md) và [`STAGING_DEPLOYMENT.md`](STAGING_DEPLOYMENT.md) có nội dung ở các thời điểm/kiến trúc khác nhau. Phân biệt Vercel/Turso/Cloudinary với Worker/D1/R2 và đánh dấu nội dung lịch sử.
 5. **Báo cáo QA:** các báo cáo cũ là evidence theo thời điểm và baseline riêng; không thay thế test/runtime evidence của HEAD hiện tại.
@@ -171,7 +171,7 @@ This update supersedes the earlier audit-scope restrictions in section 10 where 
 - Production checkout creation and SePay settlement remain disabled by application policy. SePay Live readiness is not established; no real payment was attempted.
 - Read-only Vercel inspection showed a Ready Production deployment from Nov 20 and a Ready Preview deployment from Nov 25, but did not expose the Production source SHA. The inspected output did not verify current Production-branch configuration.
 - Production environment variable names were inspected without reading values. `MAIL_API_KEY` and `MAIL_FROM_EMAIL` were absent from the returned names; database connectivity/schema/backup state and provider credentials remain unverified. Variable presence alone is not proof of service health.
-- Production deployment, remote migrations, live payment enablement, and custom-domain work remain blocked pending the appropriate verification and explicit approval.
+- Production deployment, live payment enablement, and custom-domain work remain blocked pending the appropriate verification and explicit approval. This source-only roadmap does not assert the current Production migration ledger; backup/restore evidence remains a separate operational requirement.
 - Customer-facing policies still require owner review; comprehensive browser/mobile journey and Production smoke testing remain incomplete.
 
 ### Phase status
@@ -183,7 +183,7 @@ This update supersedes the earlier audit-scope restrictions in section 10 where 
 | 2 — Accounts and customer websites | DONE LOCALLY; magic-link session lifecycle, dashboard login/logout, guest-draft recovery, saved-design reopening, responsive states, and two-customer data isolation passed; local-only website lifecycle remains gated |
 | 3 — Orders and SePay | DONE LOCALLY; order/idempotency, server-side pricing, signed SePay Test/mock callbacks, replay, duplicate, failure, expiry, ownership, and fulfillment rollback passed; live SePay and Production settlement remain disabled and unverified |
 | 4 — Custom Design | NOT FULLY VERIFIED; inspect full intake/review path and confirm operational handling |
-| 5 — Production configuration | BLOCKED; email and remote database/migration readiness are not established |
+| 5 — Production configuration | BLOCKED; email and backup/restore readiness are not established. The current remote migration ledger is not asserted by this source-only roadmap. |
 | 6 — Security, policies, and trust | PARTIAL; existing safeguards/tests exist, but owner policy approval and full launch review are outstanding |
 | 7 — Quality assurance | PARTIAL; automated and selected browser tests passed, while full customer journey/device matrix and Production smoke remain |
 | 8 — Production test deployment | BLOCKED; do not deploy until branch/source, database, email, migration, payment safety, and explicit release approval are verified |
@@ -223,7 +223,7 @@ The observed Production runtime mismatch is independent of the environment-name 
 
 #### Database and migration
 
-- Source has 24 numbered migrations, `0001`–`0024`, and local D1/Turso adapter/test evidence.
+- Source has 25 numbered migrations, `0001`–`0025`, and local D1/Turso adapter/test evidence.
 - No remote read-only database identity, migration ledger, backup/PITR, restore, or foreign-key inventory could be verified.
 - Status: **NOT VERIFIED / P0 blocker**.
 
@@ -237,7 +237,7 @@ The observed Production runtime mismatch is independent of the environment-name 
 #### SePay and payment
 
 - Production payment variables are absent and source policy disables checkout/webhook settlement.
-- Production recovery code exists but publication mutations and Live checkout remain disabled.
+- Production recovery code exists, but the Production runtime policy disables fulfillment recovery; publication mutations and Live checkout also remain disabled.
 - Merchant account, Sandbox/Live account identity, webhook endpoint, and reconciliations are NOT VERIFIED.
 - Status: **BLOCKED / P0 blocker**.
 
@@ -299,13 +299,13 @@ The observed Production runtime mismatch is independent of the environment-name 
 
 ### Phase 3 local verification — 2026-11-27
 
-- Audited [src/payments.ts](</C:/Users/ltdc9/OneDrive/Desktop/======WORK======/crushify/src/payments.ts>) and confirmed order creation is authenticated, CSRF-protected, owner-scoped, and bound to server-derived product/hosting prices.
+- Audited [src/payments.ts](../src/payments.ts) and confirmed order creation is authenticated, CSRF-protected, owner-scoped, and bound to server-derived product/hosting prices.
 - Confirmed the Idempotency-Key is replay-safe and request-hash-bound; a replay after lost response reuses the original order, while a conflicting payload returns `409 IDEMPOTENCY_CONFLICT`.
 - Confirmed order states and terminal transitions use existing records: `AWAITING_PAYMENT`, `MANUAL_REVIEW`, `PAID`, `FULFILLING`, `FULFILLED`, `FAILED`, `EXPIRED`, `CANCELLED`, `REFUND_PENDING`, and `REFUNDED`.
 - Confirmed SePay Test mode is separate from local mock and Production: raw-body HMAC-SHA256, timestamp window, amount/reference/account matching, atomic evidence/payment/order updates, replay recovery, and duplicate transaction evidence are implemented.
 - Confirmed invalid signatures, stale/future timestamps, wrong content type, invalid UTF-8, outgoing transfers, wrong amounts, expired/cancelled orders, settlement rollback, and conflicting webhooks remain unable to settle the original order.
-- Confirmed local test-only fulfillment/publication behavior is isolated from Production: Production order creation and SePay webhook processing stay disabled; unknown runtimes and missing configuration fail closed.
-- Existing [tests/payment-contract.mjs](</C:/Users/ltdc9/OneDrive/Desktop/======WORK======/crushify/tests/payment-contract.mjs>) provides the primary local end-to-end SePay contract; [tests/payments.test.ts](</C:/Users/ltdc9/OneDrive/Desktop/======WORK======/crushify/tests/payments.test.ts>) covers environment policy and signature safeguards.
+- Confirmed local test-only fulfillment/publication behavior is isolated from Production: Production order creation, SePay webhook processing, and fulfillment recovery stay disabled; unknown runtimes and missing configuration fail closed.
+- Existing [tests/payment-contract.mjs](../tests/payment-contract.mjs) provides the primary local end-to-end SePay contract; [tests/payments.test.ts](../tests/payments.test.ts) covers environment policy and signature safeguards.
 - Validation for this phase: `npm run typecheck`, `npm test`, `npm run test:integration`, relevant browser tests, and `git diff --check` must pass in the local-only environment before moving forward.
 - Remaining Phase 3 risks: live SePay credentials, merchant account approval, webhook delivery configuration, remote database/migration readiness, and real payment policy remain unverified and require explicit external approval.
 
@@ -353,7 +353,7 @@ The observed Production runtime mismatch is independent of the environment-name 
 | Order and payment | PASS locally / BLOCKED externally | Server pricing, idempotency, ownership, signature/replay tests pass locally; Live checkout remains disabled. | Owner provisions isolated SePay Test/Live account and approves go-live policy. |
 | Fulfillment and hosting | PASS locally / BLOCKED externally | Synthetic paid fulfillment, expiration, retry and publication lifecycle pass; scheduler/deployment are unverified. | Configure and verify isolated deployment, Cron and operator procedures. |
 | Email and notifications | BLOCKED | Local email sink and adapters exist; no real sender/domain or mailbox verification exists. | Owner verifies sender domain, support mailbox and notification scope. |
-| Database and migration | BLOCKED | 24 migrations and local D1/Turso tests exist; remote migration/backup/restore are unverified. | Owner provisions isolated database and approves preflight/migration/backup rehearsal. |
+| Database and migration | NOT VERIFIED FROM SOURCE | Repository has 25 migration files and a manifest through 0025. Current Production ledger status must come from owner-confirmed operational evidence; backup/restore remain unverified. | Record the current owner-confirmed ledger separately and complete backup/restore verification before launch. |
 | Security and privacy | NOT VERIFIED | Auth/CSRF/owner and webhook safeguards pass local tests; independent review/deployed headers are unverified. | Complete deployment verification and independent security/privacy review. |
 | Legal and support | BLOCKED | No owner-approved public policies or verified support mailbox/SLA. | Owner supplies approved policies, entity details and support commitments. |
 | Deployment and domain | BLOCKED | Vercel routing/source exist; project, domain, HTTPS, headers and Production smoke are unverified. | Owner approves Vercel project and domain setup. |
@@ -361,7 +361,7 @@ The observed Production runtime mismatch is independent of the environment-name 
 
 #### Remaining launch blockers
 
-- **P0:** Production database, migrations, backup/restore and remote configuration remain unverified.
+- **P0:** Production database configuration and backup/restore remain unverified. Do not infer the remote migration ledger from repository files; use current owner-confirmed operational evidence.
 - **P0:** Production email and payment/provider setup remain unavailable or unverified.
 - **P0:** Live checkout, webhook settlement, publication and fulfillment recovery require explicit approval and deployed verification.
 - **P0:** Owner-approved Privacy, Terms, Refund/Cancellation and hosting-expiration policies are missing.
@@ -371,3 +371,4 @@ The observed Production runtime mismatch is independent of the environment-name 
 - **P2:** Physical-device/mobile, Love Letter reduced-motion and public network/CDN smoke checks remain incomplete.
 
 No real order, payment, email, migration, deployment, publication or fulfillment operation was performed during this audit.
+

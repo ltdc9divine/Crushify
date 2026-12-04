@@ -119,7 +119,22 @@ async def main():
                 }"""
             )
             assert created["status"] == 201, created
+
+            async def mark_test_website(route):
+                response = await route.fetch()
+                payload = await response.json()
+                assert payload.get("websites"), payload
+                payload["websites"][0]["test_mode"] = True
+                await route.fulfill(
+                    response=response,
+                    body=json.dumps(payload, ensure_ascii=False),
+                )
+
+            await page.route("**/api/v1/publications*", mark_test_website)
             await page.reload(wait_until="networkidle")
+            await page.get_by_text(
+                "ĐƠN KIỂM THỬ SEPAY — KHÔNG PHẢI GIAO DỊCH THẬT"
+            ).wait_for()
             edit = page.get_by_role("link", name="Mở trình chỉnh sửa / xem trước")
             await edit.wait_for()
             assert f"design={created['body']['design_id']}" in await edit.get_attribute("href")
@@ -139,6 +154,7 @@ async def main():
             )
 
             await page.goto(origin + "/account/websites/", wait_until="networkidle")
+            await page.unroute("**/api/v1/publications*", mark_test_website)
 
             async def fail_publications(route):
                 await route.fulfill(

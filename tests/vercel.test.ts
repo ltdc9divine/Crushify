@@ -2799,7 +2799,7 @@ describe("Vercel API runtime adapter", () => {
       assert.equal(reviewedWebhook.rows[0].raw_payload, "{}");
       assert.match(String(reviewedWebhook.rows[0].payload_hash), /^[0-9a-f]{64}$/);
       assert.equal(reviewedWebhook.rows[0].provider_transaction_id, "test-event-for-ordinary-order");
-      assert.equal(Number(reviewedWebhook.rows[0].actual_amount_minor), 59_000);
+      assert.equal(Number(reviewedWebhook.rows[0].actual_amount_minor), testOrder.total_minor);
       assert.match(
         String(reviewedWebhook.rows[0].review_reason),
         /No order matches this payment reference; payment_reference=CRP[A-F0-9]{16}/,

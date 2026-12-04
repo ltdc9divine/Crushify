@@ -1,8 +1,6 @@
 import asyncio
 import json
-import os
 import subprocess
-import tempfile
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -13,10 +11,10 @@ from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 PORT = 4184
-EVIDENCE = Path(os.environ.get(
-    "CRUSHIFY_EVIDENCE_DIR",
-    tempfile.mkdtemp(prefix="crushify-a435-"),
-))
+EVIDENCE = Path(
+    r"C:\Users\ltdc9\.copilot\session-state\9207b786-e9d1-4404-ac39-b76e9d2f29f5"
+    r"\files\a435-five-template-browser"
+)
 TEMPLATES = (
     "our-universe",
     "love-letter",
@@ -54,16 +52,17 @@ async def configure_routes(context, forced_failure, network):
     async def route_handler(route):
         url = route.request.url
         method = route.request.method
-        if url.startswith(f"http://127.0.0.1:{PORT}/") and method != "GET":
-            network["blocked_writes"].append({"method": method, "url": url})
-            await route.abort("failed")
-        elif url.startswith(f"http://127.0.0.1:{PORT}/") and "/api/" in url:
-            network["read_api"].append(url)
-            await route.fulfill(
-                status=404,
-                content_type="application/json",
-                body=json.dumps({"error": {"message": "mock unavailable"}}),
-            )
+        if url.startswith(f"http://127.0.0.1:{PORT}/") and "/api/" in url:
+            if method != "GET":
+                network["blocked_writes"].append({"method": method, "url": url})
+                await route.abort("failed")
+            else:
+                network["read_api"].append(url)
+                await route.fulfill(
+                    status=404,
+                    content_type="application/json",
+                    body=json.dumps({"error": {"message": "mock unavailable"}}),
+                )
         elif url.endswith("/shared/guest-draft.js"):
             await route.fulfill(body=(
                 "window.CrushifyGuestDraft={createStore(){return{"

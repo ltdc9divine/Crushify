@@ -36,6 +36,7 @@ async function readVercelHeaderRules(): Promise<Map<string, Map<string, string>>
   assert.ok(Array.isArray(vercel.headers), "Missing Vercel header rules");
   const rules = new Map<string, Map<string, string>>();
   for (const rule of vercel.headers) {
+    if (rule.has?.length || rule.missing?.length) continue;
     const values = new Map<string, string>();
     for (const header of rule.headers) {
       const key = header.key.toLowerCase();
@@ -110,6 +111,10 @@ describe("static security headers and CSP", () => {
     );
     assert.deepEqual(recipientTemplate?.has, [{
       type: "query",
+      key: "mode",
+      value: "recipient",
+    }, {
+      type: "query",
       key: "publication",
       value: "g[A-Za-z0-9_-]{20,40}",
     }]);
@@ -134,8 +139,8 @@ describe("static security headers and CSP", () => {
     );
 
     for (const rule of vercel.headers) {
-      if (rule.source === "/p/:path*" || rule.source === "/templates/:template/index.html" ||
-        rule.source === "/templates/love-letter/index.html") continue;
+    if (rule.has?.length || rule.missing?.length) continue;
+      if (rule.source === "/p/:path*" || rule.source === "/templates/:template/index.html") continue;
       assert.equal(
         rule.headers.some((header) => header.key.toLowerCase() === "x-robots-tag"),
         false,

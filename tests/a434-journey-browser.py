@@ -1,8 +1,6 @@
 import asyncio
 import json
-import os
 import subprocess
-import tempfile
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -14,10 +12,10 @@ from playwright.async_api import async_playwright
 ROOT = Path(__file__).resolve().parents[1]
 PORT = 4183
 DESIGN_ID = "11111111-1111-4111-8111-111111111111"
-EVIDENCE = Path(os.environ.get(
-    "CRUSHIFY_EVIDENCE_DIR",
-    tempfile.mkdtemp(prefix="crushify-a434-"),
-))
+EVIDENCE = Path(
+    r"C:\Users\ltdc9\.copilot\session-state\9207b786-e9d1-4404-ac39-b76e9d2f29f5"
+    r"\files\a434-journey"
+)
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -91,10 +89,11 @@ async def route_context(context, network):
         url = request.url
         method = request.method
 
-        if url.startswith(f"http://127.0.0.1:{PORT}/") and method != "GET":
-            network["blocked_writes"].append({"method": method, "url": url})
-            await route.abort("failed")
-        elif url.startswith(f"http://127.0.0.1:{PORT}/") and "/api/" in url:
+        if url.startswith(f"http://127.0.0.1:{PORT}/") and "/api/" in url:
+            if method != "GET":
+                network["blocked_writes"].append({"method": method, "url": url})
+                await route.abort("failed")
+                return
             network["read_api"].append(url)
             if url.endswith("/api/v1/catalog"):
                 await route.fulfill(status=200, content_type="application/json",

@@ -109,6 +109,7 @@ async def main():
             )
             page = await browser.new_page()
             await page.goto(control_origin + "/open?template=our-universe", wait_until="networkidle")
+            await page.locator("#ed").wait_for(state="visible", timeout=30000)
 
             created = await page.evaluate(
                 """
@@ -123,7 +124,15 @@ async def main():
                     },
                     body: JSON.stringify({ template_id: 'our-universe', schema_version: 1 }),
                   });
-                  return { status: response.status, body: await response.json() };
+                  return {
+                    status: response.status,
+                    body: await response.json(),
+                    meStatus: me.status,
+                    hasCsrf: Boolean(meBody.csrf_token),
+                    origin: location.origin,
+                    cookieNames: document.cookie.split(';').map((cookie) =>
+                      cookie.trim().split('=')[0]).filter(Boolean),
+                  };
                 }
                 """
             )
@@ -428,6 +437,26 @@ async def main():
                 f'#recovery-options button[data-order-id="{original_order_id}"]'
             )
             await target_button.wait_for(state="visible")
+
+            async def add_test_simulation_instructions(route):
+                response = await route.fetch()
+                payload = await response.json()
+                assert payload.get("payment", {}).get("test_mode") is True, payload
+                payload["payment"]["test_instructions"] = {
+                    "method": "sepay-dashboard-simulation",
+                    "amount_minor": payload["total_minor"],
+                    "currency": payload["currency"],
+                    "reference": "CRP-SYNTHETIC-TEST",
+                }
+                await route.fulfill(
+                    response=response,
+                    body=json.dumps(payload, ensure_ascii=False),
+                )
+
+            await reopened.route(
+                "**/api/v1/orders/*/status",
+                add_test_simulation_instructions,
+            )
             await target_button.click()
             await reopened.wait_for_url("**/checkout/*order_id=*")
             recovered_order_id = urllib.parse.parse_qs(
@@ -435,6 +464,14 @@ async def main():
             ).get("order_id", [])
             assert recovered_order_id == [original_order_id]
             await reopened.wait_for_selector("#order-panel:not([hidden])")
+            await reopened.wait_for_selector("#test-payment-guide:not([hidden])")
+            assert await reopened.locator("#test-payment-reference").inner_text() == "CRP-SYNTHETIC-TEST"
+            assert "59.000" in await reopened.locator("#test-payment-amount").inner_text()
+            assert await reopened.locator("#qr-panel").is_hidden()
+            await reopened.unroute(
+                "**/api/v1/orders/*/status",
+                add_test_simulation_instructions,
+            )
 
             await logout(reopened)
 

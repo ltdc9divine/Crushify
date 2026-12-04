@@ -1,6 +1,6 @@
 # Publication and Customer Delivery
 
-**Status:** implemented and integration-tested locally. Source also allows publication mutations in Vercel Preview only behind the complete explicit customer-flow gate and an available storage adapter; Production mutations remain disabled. No Preview or Production deployment is verified by this document.
+**Status:** implemented and integration-tested locally. Source allows publication mutations in Vercel Preview behind its complete customer-flow gate and in Production only for explicitly marked test orders while the dedicated Production TEST gate is valid. Ordinary Production orders remain denied; no Preview or Production deployment is verified by this document.
 
 ## 1. Publication flow
 
@@ -13,7 +13,7 @@ Owned design revision
   → template-specific renderer loads safe published data
 ```
 
-The order/checkout prototype is local-only and is not enabled for real payments. All five template pages have editor adapters and checkout navigation in source. Tests use synthetic order, payment, and processed-webhook rows in disposable local D1. No browser endpoint can set an order or payment to `PAID`, and no real payment provider or live transaction is involved.
+The Production TEST-only order/checkout path is gated and is not enabled for real payments. All five template pages have editor adapters and checkout navigation in source. Tests use synthetic order, payment, and processed-webhook rows in disposable local databases, including an API-adapter lifecycle test for test-only fulfillment/publication. No browser endpoint can set an order or payment to `PAID`, and no real payment provider or live transaction is involved.
 
 ## 2. Eligibility and lifecycle
 
@@ -53,7 +53,7 @@ A customer deletion request for a design with a paid/refunded order, publication
 - `/account/websites/`: customer dashboard with consent selection and lifecycle actions.
 - `POST /api/ops/staging/publication-lifecycle`: Preview-only operator lifecycle trigger; not a customer or generic database-mutation API.
 
-Publication mutations are enabled for local test mode or for Vercel Preview only when `ENVIRONMENT=staging` and `PREVIEW_CUSTOMER_FLOW_ENABLED=true`; they also require an available storage adapter. Production and other runtimes remain disabled. The customer dashboard and source gate are not evidence that a remote publishing service is configured or enabled.
+Publication mutations are enabled for local test mode, for Vercel Preview only when `ENVIRONMENT=staging` and `PREVIEW_CUSTOMER_FLOW_ENABLED=true`, or in Production only when the dedicated TEST gate is valid and the linked order is marked test-only. Storage is required for media operations. Ordinary Production orders and other runtimes remain disabled. The customer dashboard and source gate are not evidence that a remote publishing service is configured or enabled.
 
 ## 5. Template integration boundary
 

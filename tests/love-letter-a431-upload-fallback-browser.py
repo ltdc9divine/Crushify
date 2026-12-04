@@ -1,8 +1,6 @@
 import asyncio
 import json
-import os
 import subprocess
-import tempfile
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -12,10 +10,10 @@ from playwright.async_api import async_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EVIDENCE = Path(os.environ.get(
-    "CRUSHIFY_EVIDENCE_DIR",
-    tempfile.mkdtemp(prefix="crushify-a431-"),
-))
+EVIDENCE = Path(
+    r"C:\Users\ltdc9\.copilot\session-state\9207b786-e9d1-4404-ac39-b76e9d2f29f5"
+    r"\files\a431-love-letter-upload-fallback"
+)
 PORT = 4182
 
 

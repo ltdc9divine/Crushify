@@ -1,8 +1,6 @@
 import asyncio
 import json
-import os
 import subprocess
-import tempfile
 import threading
 import urllib.request
 from functools import partial
@@ -13,10 +11,10 @@ from playwright.async_api import async_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EVIDENCE = Path(os.environ.get(
-    "CRUSHIFY_EVIDENCE_DIR",
-    tempfile.mkdtemp(prefix="crushify-a433-"),
-))
+EVIDENCE = Path(
+    r"C:\Users\ltdc9\.copilot\session-state\9207b786-e9d1-4404-ac39-b76e9d2f29f5"
+    r"\files\a433-love-letter-browser"
+)
 PRIMARY = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
 FALLBACK = "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"
 

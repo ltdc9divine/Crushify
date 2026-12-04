@@ -96,7 +96,7 @@ The current adapters expect the following **server-side Production** settings wh
 
 | Capability | Exact variable names | Owner setup |
 |---|---|---|
-| Database | Mandatory: `DATABASE_PROVIDER=turso`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Provision a Production-only database and database-scoped token in Turso. Do not reuse the Preview database/token. Enter in Vercel Project Settings → Environment Variables, Production scope only. |
+| Database | Mandatory: `DATABASE_PROVIDER=turso`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Provision the Production database at `crushify-production-ltdc9divine.aws-ap-southeast-1.turso.io` and a database-scoped token in Turso. Runtime rejects any other hostname. Do not reuse the Preview database/token. Enter in Vercel Project Settings → Environment Variables, Production scope only. |
 | Media storage | Mandatory when enabling customer media: `STORAGE_PROVIDER=cloudinary`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Use a Production Cloudinary account and API key/secret from its Console → Settings / API Keys. Do not reuse Preview credentials. Production adapter code exists; no real-account request was made. |
 | Sign-in email | Mandatory when enabling customer sign-in: `MAIL_PROVIDER=resend`, `MAIL_API_KEY`, `MAIL_FROM_EMAIL` | Verify sender/domain in Resend and create a Production-scoped API key. Enter in Vercel Production scope only. No real email was sent. |
 | Scheduled lifecycle | Mandatory for the configured Production Cron: `CRON_SECRET` | Generate a high-entropy server-only secret in an approved secret manager; source requires at least 32 characters. Add to Vercel Production scope. Verify first Cron execution only through an approved release. |
@@ -106,7 +106,7 @@ Use Vercel **Settings → Environment Variables**, scope each value only to the 
 
 ### Payments are not ready for Live credentials
 
-Production real-money checkout and webhook settlement are disabled by source policy, and the shared code has no SePay Live checkout/settlement implementation. A separate Production test-only mode is restricted to allowlisted immutable synthetic orders and requires dedicated `PRODUCTION_TEST_*` settings; configuration is **NOT VERIFIED**. Do not add Live credentials or generic `PAYMENT_MODE` / `SEPAY_*` values to Vercel Production. Production recovery code is not proof of end-to-end fulfillment: publication mutations have separate gates. A future Live integration requires a separate design, code review, provider verification, operational/reconciliation plan, and explicit go-live approval.
+Production checkout, webhook settlement, and fulfillment recovery are disabled by source policy, and the shared code has no SePay Live checkout/settlement implementation. Production publication mutations are also disabled, so no end-to-end fulfillment flow is available. Do not add `PAYMENT_MODE` or `SEPAY_*` values to Vercel Production. Production configuration and deployment are **NOT VERIFIED**. The prerequisites for a future Live integration are listed in [the SePay Live activation checklist](../payments/SEPAY_SETUP.md#future-live-activation-checklist-not-currently-authorized); they do not authorize credentials, deployment, or real transactions.
 
 ## Owner action checklist
 
@@ -115,6 +115,6 @@ Production real-money checkout and webhook settlement are disabled by source pol
 - [ ] Obtain review/approval before any remote migration; verify Preview migrations with the guarded preflight first.
 - [ ] Before enabling Preview, create isolated Preview Cloudinary, Resend, and SePay Test-mode resources and set every mandatory Preview variable in the table above.
 - [ ] Verify Preview account/resource separation with the owners and reviewers; local synthetic tests are not provider verification.
-- [ ] Keep Production real-money checkout and SePay Live disabled until a separate Live implementation, security review, operations/refunds, and settlement reconciliation are approved. Keep the synthetic test-only gate disabled outside an explicitly approved test window.
+- [ ] Keep Production checkout and SePay Live disabled until a separate Live implementation, security review, operations/refunds, and settlement reconciliation are approved.
 - [ ] After a separately approved release, configure the Cron secret and confirm the first scheduled invocation.
 - [ ] Do not send secret values through chat, commit them, print them, or copy Production values into Preview/local.

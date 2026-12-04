@@ -46,7 +46,7 @@
     {
       "source": "/templates/love-letter/:path*",
       "headers": [
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js 'sha256-bVabTTrUNSTSOp2pPQ/LwgrAwr4PUM0f5JU2ZCvRBcg='; style-src 'self' https://fonts.googleapis.com 'sha256-hEGCnA+C94ffFjWIB0dnqStfAnYk3dlxbMax/digdz4='; style-src-attr 'unsafe-hashes' 'sha256-Q6l/5JQ8gS4/hmb/iuI7UP6nV9T9k4kqc1rFNxUTXG0=' 'sha256-xT6h2iOFCmc+b0YYoNajguP1/DpiqxRRQMAc8B17igQ='; img-src 'self' data: blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js 'sha256-U4oIyd9NXI4/tc2fE1mHWlzHldsZKxPh3pyjoTIeGfw='; style-src 'self' https://fonts.googleapis.com 'sha256-hEGCnA+C94ffFjWIB0dnqStfAnYk3dlxbMax/digdz4='; style-src-attr 'unsafe-hashes' 'sha256-Q6l/5JQ8gS4/hmb/iuI7UP6nV9T9k4kqc1rFNxUTXG0=' 'sha256-xT6h2iOFCmc+b0YYoNajguP1/DpiqxRRQMAc8B17igQ='; img-src 'self' data: blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" },
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "Referrer-Policy", "value": "no-referrer" },
         { "key": "X-Frame-Options", "value": "DENY" },
@@ -151,6 +151,20 @@
         { "key": "X-Frame-Options", "value": "DENY" },
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
         { "key": "Cache-Control", "value": "no-store" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
+      "source": "/templates/:template/index.html",
+      "has": [
+        { "type": "query", "key": "mode", "value": "recipient" },
+        { "type": "query", "key": "publication", "value": "g[A-Za-z0-9_-]{20,40}" }
+      ],
+      "missing": [
+        { "type": "query", "key": "guest" },
+        { "type": "query", "key": "preview" }
+      ],
+      "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
       ]
     },

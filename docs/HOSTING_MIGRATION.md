@@ -6,8 +6,8 @@ This is an architecture/migration note, not a deployment record. Vercel is the i
 
 - The Vercel Node Function adapter uses the shared API router and has Turso/Cloudinary integration paths in source. This does not establish that a Vercel project, Preview deployment, credentials, or remote resources are configured.
 - The Cloudflare Worker/D1/R2 material below is retained as legacy/local compatibility history, not an approved deployment or rollback target. Do not execute Wrangler staging scripts without separate owner approval.
-- Local test code covers the shared API contract and database adapters with synthetic/local resources. Tests were not run in this documentation batch; no external provider or remote deployment was exercised here.
-- Local order/webhook tests use synthetic data. Preview SePay Test mode exists only behind the explicit Preview customer-flow gate and full isolated configuration. Preview configuration and any SePay Sandbox transaction are **NOT VERIFIED**. Production checkout/webhook settlement is **NOT ENABLED**, and Production is **NOT PRODUCTION READY**.
+- Local test code covers the shared API contract and database adapters with synthetic/local resources. Local tests do not exercise external providers or remote deployment.
+- Local order/webhook tests use synthetic data. Preview SePay Test mode exists only behind the explicit Preview customer-flow gate and full isolated configuration. Source also supports a distinct Production TEST-only path for allowlisted, immutable test orders; its credentials, Sandbox setup, remote schema/ledger, and deployment are **NOT VERIFIED**. Production is **NOT PRODUCTION READY**.
 - Historical Phase 4 browser checks from 2026-11-05 are local-only records; they do not prove current routes, hosted behavior, or deployment state.
 
 ## Phase 6 local publication validation
@@ -90,12 +90,27 @@ npm run db:migrate:turso
 
 Do not use the generic command against a remote database. For the Vercel staging target, follow [Vercel staging setup](./VERCEL_STAGING.md), including the read-only preflight, exact Turso dashboard confirmations, and a separate explicit migration command.
 
+### Dedicated Production migration tool
+
+Production has a separate runner and secure PowerShell prompt. It requires the exact database confirmation `crushify-production`, the canonical `libsql://crushify-production-ltdc9divine.aws-ap-southeast-1.turso.io` URL, and a second typed confirmation of that exact hostname. The wrapper prompts for the URL and reads the auth token with `Read-Host -AsSecureString`; the credentials and hostname confirmation exist only in the current PowerShell process and are cleared on exit. Do not pass credentials as command-line arguments, paste them into chat, or use Preview credentials.
+
+After separate owner approval, from the repository root in PowerShell:
+
+```powershell
+npm run db:preflight:turso:production
+npm run db:migrate:turso:production
+```
+
+The apply command always performs a fresh read-only preflight, requires typing `APPLY_SCHEMA_TO_crushify-production`, and requires explicit confirmation of the next version when resuming a partial ledger. Preflight rejects untracked schema, an empty or conflicting ledger, gaps, name/checksum mismatches, schema differences, and foreign-key violations. It compares exact SQLite schema object definitions against an isolated in-memory application of the corresponding migration prefix; it never adopts or repairs existing schema. Reports omit credentials and the hostname. The in-memory schema client is local-only; automated tests inject local libSQL clients and never connect to Turso. Review every pending SQL file before approval: migrations can include table rebuilds, metadata seeding, data backfills, and deletes as well as schema changes. If a command reports an unknown commit or rollback outcome, stop and run read-only preflight before considering a retry.
+
+The repository does not record whether this tool has been run against Production or establish the current remote ledger. Command availability is not migration evidence. Before any separately approved apply, verify the target and current database contents in Turso Dashboard, pause application writes, and follow the backup/restore and rollback precautions below. These migrations do not enable checkout, payments, or fulfillment.
+
 Before using a remote database:
 
 1. Confirm the exact Turso organization/database and environment with the account owner.
 2. Confirm whether it is empty. Do not infer this from repository config.
 3. Back up the source and destination, verify the backup, and rehearse restoring into a separate test database.
-4. Export/import existing D1 records only through a separately reviewed data migration; this CLI migrates schema only.
+4. Export/import existing D1 records only through a separately reviewed data migration; this CLI does not transfer the D1 database.
 5. Apply migrations to a fresh or verified empty target, run `PRAGMA foreign_key_check`, and compare table/index/constraint inventories.
 6. Store credentials in the selected host's secret manager and limit token scope/rotation. Current remote credential/database configuration is **NOT VERIFIED**; this documentation update performed no remote connection.
 
@@ -105,7 +120,7 @@ Before migration, pause application writes, record the target identity and pre-m
 
 ## D1 data export/import procedure (not executed)
 
-The migration command above changes schema only. There is no reviewed D1-to-Turso data importer, and no data migration has been run. Do not treat a successful schema migration or an empty foreign-key check as evidence that customer data was copied.
+The numbered migrations apply their checked-in SQL, which may include schema operations and migration-specific data changes. They are not a general D1-to-Turso data importer; no D1 data migration has been run. Do not treat a successful migration or an empty foreign-key check as evidence that customer data was copied.
 
 Before any real transfer, obtain explicit authorization and use a separately verified staging target:
 
@@ -171,9 +186,9 @@ Provider plan limits, pricing, commercial eligibility, data-region/privacy terms
 
 ## SePay local prototype and production gate
 
-Local test mode supports `PAYMENT_MODE=mock|sepay-test`. The opt-in Preview flow uses `PREVIEW_PAYMENT_MODE=sepay-test` with `PREVIEW_SEPAY_WEBHOOK_SECRET`, `PREVIEW_SEPAY_BANK_CODE`, `PREVIEW_SEPAY_BANK_ACCOUNT`, and optional `PREVIEW_SEPAY_ACCOUNT_NAME`. Values are server-side only. Webhooks are signature-verified, and the protected lifecycle runner can retry persisted events and fulfillment. Local and Preview synthetic tests do not represent provider sandbox verification.
+Local test mode supports `PAYMENT_MODE=mock|sepay-test`. Preview uses its opt-in `PREVIEW_*` settings. Production has a separate opt-in `PRODUCTION_TEST_MODE_ENABLED=true` gate, exact-email allowlist, and dedicated `PRODUCTION_TEST_SEPAY_*` settings. Production test orders are immutably classified and only matching TEST-secret signed webhooks can settle them; checkout does not expose a QR or transfer details. Values are server-side only. Local tests do not represent provider Sandbox verification.
 
-SePay Live mode, Production webhooks/checkout, and real-money settlement are not implemented. Do not enable live checkout or send/receive actual money. See [SEPAY_SETUP.md](payments/SEPAY_SETUP.md) for Test mode steps and [SEPAY_PRICING_AND_PROMOTIONS.md](payments/SEPAY_PRICING_AND_PROMOTIONS.md) for the sourced pricing snapshot and eligibility caveats.
+SePay Live mode, ordinary Production orders, and real-money settlement are not implemented. Do not enable Live checkout or send/receive actual money. Production TEST remains owner-gated pending database migration-ledger and Sandbox verification. See [SEPAY_SETUP.md](payments/SEPAY_SETUP.md) for Test mode steps and [SEPAY_PRICING_AND_PROMOTIONS.md](payments/SEPAY_PRICING_AND_PROMOTIONS.md) for the sourced pricing snapshot and eligibility caveats.
 
 ## Migration/rollback boundary
 
@@ -181,4 +196,4 @@ SePay Live mode, Production webhooks/checkout, and real-money settlement are not
 2. Do not assume the legacy Cloudflare Worker/D1/R2 path is an available rollback target. The owner must separately approve any use of its Wrangler staging scripts.
 3. Do not switch database or storage providers by changing a variable. Any future data transfer requires an owner-approved inventory, backup/restore test, reconciliation, and cutover plan.
 4. Preserve migration history/checksums and record the reason, operator, and restore point for any later approved migration.
-5. Production checkout and webhook settlement remain disabled. Preview Test mode is limited to the explicit, fully configured Preview gate; neither local tests nor Preview configuration establish Production readiness.
+5. Production TEST checkout/webhook settlement remains disabled by default and is restricted to allowlisted test orders when its dedicated gate is enabled. Preview Test mode has a separate gate. Neither local tests nor configuration establish remote Production schema, ledger, provider, or deployment readiness.
